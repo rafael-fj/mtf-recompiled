@@ -716,7 +716,7 @@ class Build(Step):
                     shutil.copy2(src, dst)
                 except OSError:
                     if optional and dst.is_file():
-                        ctx.log(f'warning: {dst.name} is in use; keeping existing file')
+                        ctx.reporter.log(f'warning: {dst.name} is in use; keeping existing file')
                     else:
                         raise
 
