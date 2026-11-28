@@ -693,16 +693,43 @@ class Build(Step):
     def run(self, ctx):
         out = ctx.temp / 'bin'
         build(ctx, 'build', ['main', 'sdk', 'nro'], out, portable=True)
+        for old in ctx.dest.glob('*.old'):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+
+        def _safe_copy(src, dst, optional=False):
+            try:
+                if src.resolve() == dst.resolve():
+                    return
+            except OSError:
+                pass
+            try:
+                shutil.copy2(src, dst)
+            except PermissionError:
+                old = dst.with_name(dst.name + '.old')
+                try:
+                    if old.exists():
+                        old.unlink()
+                    dst.rename(old)
+                    shutil.copy2(src, dst)
+                except OSError:
+                    if optional and dst.is_file():
+                        ctx.log(f'warning: {dst.name} is in use; keeping existing file')
+                    else:
+                        raise
+
         for f in out.iterdir():
             if IS_WIN:
                 keep = f.suffix.lower() in ('.exe', '.dll') and f.name != DLSS_DLL
             else:
                 keep = (f.name == EXE or '.so' in f.name) and not f.name.startswith('libvulkan.')
             if keep:
-                shutil.copy2(f, ctx.dest / f.name)
+                _safe_copy(f, ctx.dest / f.name)
         for cand in (ctx.layout.root / 'mtf-updater.exe', ctx.layout.deps / 'bin' / 'mtf-updater.exe'):
             if cand.is_file():
-                shutil.copy2(cand, ctx.dest / 'mtf-updater.exe')
+                _safe_copy(cand, ctx.dest / 'mtf-updater.exe', optional=True)
                 break
 
 

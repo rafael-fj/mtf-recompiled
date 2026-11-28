@@ -646,12 +646,19 @@ def selftest(layout, shots=None):
 
 
 def main(argv=None):
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    if args_list and args_list[0] == '--cli':
+        from .cli import main as cli_main
+        return cli_main(args_list[1:])
+    if args_list and args_list[0] == '--prepare':
+        from .cli import prepare_main
+        return prepare_main(args_list[1:])
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--selftest', action='store_true')
     ap.add_argument('--shots', type=Path)
     ap.add_argument('--lang', choices=UI_LANGUAGES)
     ap.add_argument('--root', type=Path)
-    args = ap.parse_args(argv)
+    args = ap.parse_args(args_list)
     layout = layouts.find(args.root)
     if args.selftest:
         return selftest(layout, args.shots)
