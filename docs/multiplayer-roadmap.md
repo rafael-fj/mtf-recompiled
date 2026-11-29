@@ -1,4 +1,4 @@
-# Roadmap & Backlog — Online Multiplayer (`MTF-Recomp`)
+﻿# Roadmap & Backlog — Online Multiplayer (`MTF-Recomp`)
 
 Goal: Enable online multiplayer matches across separate PCs **without depending on Nintendo servers**, using a dedicated **Multiplayer** tab in the `F1` menu where **Host = Player 1** and **Guests = Player 2..4** play together in any local game mode (Free Play, 2P/4P, etc.), without relying on native *Local Play* (`nn::ldn`).
 
@@ -27,7 +27,7 @@ Goal: Enable online multiplayer matches across separate PCs **without depending 
 
 ### Phase 0 — Multiplayer Controls & Split-Screen *(Done)*
 - [x] SDL3 multi-gamepad support (`INPUT_MAX_PADS = 4`) and per-player routing (`P1..P4`) in `runtime/input.c` and `runtime/ov_hid.c`.
-- [x] **Multiplayer** toggle and device selector (**Keyboard** / detected controllers) in `F1 -> Controls` (`runtime/ui/menu.cpp`).
+- [x] **Multiplayer Inputs** (`Auto` / `Manual`) selector and device selector (**Keyboard** / detected controllers) in `F1 -> Controls` (`runtime/ui/menu.cpp`).
 - [x] Fixed `nn::ngc::ProfanityFilter` crash in `runtime/ov_net.c`.
 - [x] Fixed DLAA/DLSS on split-screen render targets (`is_full_aspect` in `runtime/vk_dlaa.c`).
 

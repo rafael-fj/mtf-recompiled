@@ -41,8 +41,9 @@
 - **High Resolution & Upscaling:** `720p` to `8K (4320p)`, smart `auto` matching your display, `50%`–`200%` render scale, AMD FSR 1, Bilinear, HDR10, and NVIDIA DLAA/DLSS.
 - **Controllers & Dynamic Prompts:** Plug-and-play SDL3 gamepad support (Nintendo Switch, Xbox, PlayStation), full keyboard/gamepad remapping (`F1 -> Controls`), and live-switching button prompt icons matching your active input device.
 - **In-Game Overlay (`F1` / `Esc` / `Minus+Plus`):** Dear ImGui settings menu in English and Brazilian Portuguese (`pt-BR`), performance monitor, and `F1 -> Cheats` (in-memory toggles to unlock characters, outfits, rackets, courts, and cups/modes for instant multiplayer without altering your save).
-- **Multiplayer & Browser Remote Play (`F1 -> Multiplayer`):** Local multi-gamepad routing (`P1`–`P4`) plus built-in browser streaming (`AV1` on Chromium / `H.264` on Firefox + `Opus` + remote controller input) so up to 4 friends can join from a browser.
-- **Easy Setup & Updates:** RecompLauncher SDK integration (`recomplauncher.json`, Levels 1–3), guided Windows installer (`MTF-Recomp-Setup.exe`), and an automatic in-game GitHub release notifier (one-time 5s banner + `F1` menu reminder).
+- **Smoother Frame Pacing:** Coalesced write-watch snapshots cut frame spikes (`>=40 ms`) by ~71% and frames over `20 ms` by ~73% in a deterministic menu replay (1% low `7.4 -> 10.6 FPS`), with an optional `MTF_PERF_SPIKE_MS` spike profiler for bug reports.
+- **Multiplayer & Browser Remote Play (`F1 -> Multiplayer`):** Local multi-gamepad routing (`P1`–`P4`) with **Multiplayer Inputs** (`F1 -> Controls -> General`: **Auto** / **Manual**) plus built-in browser streaming (`AV1` on Chromium / `H.264` on Firefox, automatic decoder fallback to `H.264`/`VP8`, `Opus` + remote controller input) so up to 4 friends can join from a browser.
+- **Easy Setup & Updates:** RecompLauncher SDK integration (`recomplauncher.json`, Levels 1–3), guided Windows installer (`MTF-Recomp-Setup.exe`) that updates in place even over a running install, and an automatic in-game GitHub release notifier (one-time 5s banner + `F1` menu reminder) that downloads the small `internal-updater-v*-win64.zip` runtime package.
 
 ---
 
@@ -75,7 +76,7 @@
    python tools/check_content.py
    ```
 
-**Updating:** In RecompLauncher, updates are automatic and keep your saves (`profile/`) and settings (`mtf.ini`). For standalone installs, extract the new release zip and run `MTF-Recomp-Setup.exe` pointing to the same install folder — your saves and `mtf.ini` remain untouched.
+**Updating:** In RecompLauncher, updates are automatic and keep your saves (`profile/`) and settings (`mtf.ini`). For standalone installs, extract the new release zip and run `MTF-Recomp-Setup.exe` pointing to the same install folder — your saves and `mtf.ini` remain untouched. Always download `MTF-Recomp-v*-Windows-x64.zip`; `internal-updater-v*-win64.zip` is only used internally by the in-game updater.
 
 ---
 
@@ -106,12 +107,12 @@ Saves are stored in the `profile/` folder next to `mtf-recomp.exe` (alongside `m
 | :--- | :--- | :--- | :--- |
 | **ARM64 Static Lifting** | Complete | ![99%](docs/images/bar-99.svg) | 110,464 functions lifted (`main`, `sdk`, `nro0`) |
 | **Horizon OS HLE & Kernel** | Playable | ![95%](docs/images/bar-95.svg) | Clean boot, saves, preemption, in-memory Cheats |
-| **Vulkan Renderer (NVIDIA)** | Playable | ![96%](docs/images/bar-96.svg) | 0 validation errors (Gate F5), HDR10, DLAA/DLSS, Frame Gen |
+| **Vulkan Renderer (NVIDIA)** | Playable | ![96%](docs/images/bar-96.svg) | 0 validation errors (Gate F5, re-verified on Khronos layer `1.4.363`), 0 UBSan findings, HDR10, DLAA/DLSS, Frame Gen |
 | **Vulkan Renderer (AMD)** | Playable (Partial) | ![82%](docs/images/bar-82.svg) | Boots & plays with fixed 3D colors; A/B/Y ball-trail interior missing on RDNA 2 (`24.30.66`) |
 | **Audio & Video** | Complete | ![98%](docs/images/bar-98.svg) | `audren` REV15 (96 voices) + `libvpx` VP9 cutscenes |
 | **UI, Controls & HDR** | Playable | ![95%](docs/images/bar-95.svg) | `F1` overlay, draggable sliders (`Ctrl+Click` type), HDR10 locks |
-| **Multiplayer & Remote Play** | Playable | ![92%](docs/images/bar-92.svg) | Local `P1`–`P4` + WebRTC / Cloudflare / Local Host streaming |
-| **Installer & Launcher** | Ready | ![98%](docs/images/bar-98.svg) | Self-contained Windows x64 zip + RecompLauncher SDK |
+| **Multiplayer & Remote Play** | Playable | ![92%](docs/images/bar-92.svg) | Local `P1`–`P4` + WebRTC / Cloudflare / Local Host streaming; WS keyframe backpressure, AV1 fallback and remote-input fixes in `v1.0.2` (needs wider real-world testing) |
+| **Installer & Launcher** | Ready | ![98%](docs/images/bar-98.svg) | Self-contained Windows x64 zip + RecompLauncher SDK; in-place update and `prepare.done` fixes in `v1.0.2`; Linux/Steam Deck `--prepare` supported (experimental) |
 
 See **[docs/status-details.md](docs/status-details.md)** for what each percentage means and verified vs. known gaps, **[docs/port-status.md](docs/port-status.md)** for module metrics, and **[docs/roadmap.md](docs/roadmap.md)** (`F0`–`F9`) for the milestone checklist.
 
