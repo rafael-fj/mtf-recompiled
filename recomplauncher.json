@@ -428,7 +428,8 @@
     ],
     "label": "Extracting, lifting, translating shaders, and compiling the game",
     "done": [
-      "{install}/mtf-recomp.exe"
+      "{install}/mtf-game.dll",
+      "{install}/shaders.bin"
     ],
     "keeps_copy": true
   }
