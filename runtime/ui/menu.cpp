@@ -822,10 +822,11 @@ static void tab_controls(float scale) {
         snprintf(general, sizeof general, "  %s  ###ctrl_general", menu_text(UI_MENU_GENERAL));
         if (ImGui::BeginTabItem(general)) {
             opt_begin("##controls_general", scale);
-            opt_group(UI_MENU_MP_INPUT);
-            if (opt_toggle("MTF_MULTIPLAYER_INPUT", UI_MENU_MP_INPUT, UI_MENU_MP_INPUT_DESC))
+            opt_group(UI_MENU_TAB_MULTIPLAYER);
+            static const UiTextId mp_modes[] = {UI_MENU_MP_INPUT_AUTO, UI_MENU_MP_INPUT_MANUAL};
+            if (opt_choice("MTF_MULTIPLAYER_INPUT", UI_MENU_MP_INPUT, mp_modes, 2, UI_MENU_MP_INPUT_DESC))
                 rt_log("input: multiplayer input %s (F1 -> Controls)",
-                       cfg_bool("MTF_MULTIPLAYER_INPUT") ? "on" : "off");
+                       cfg_bool("MTF_MULTIPLAYER_INPUT") ? "manual" : "auto");
             if (cfg_bool("MTF_MULTIPLAYER_INPUT")) {
                 row_mp_player(0, "MTF_P1_INPUT", UI_MENU_MP_P1, pads);
                 row_mp_player(1, "MTF_P2_INPUT", UI_MENU_MP_P2, pads);
