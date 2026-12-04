@@ -1,5 +1,6 @@
 // Clean-room Horizon OS nn::ldn (Link Play) & nn::socket UDP HLE over Winsock2.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -20,8 +21,17 @@ enum {
 enum {
     LDN_RES_OK = 0,
     LDN_RES_UNAVAILABLE = 0x2A2u,
-    LDN_RES_INVALID_STATE = 0x20A2u,
+    LDN_RES_INVALID_STATE = 0x40CBu, // GetNetworkInfo before a room exists
     LDN_RES_CONNECTION_FAILED = 0x2CA2u,
+};
+
+// Socket error values returned to the guest by nn::socket::GetLastError.
+enum {
+    LDN_ERR_WOULD_BLOCK = 11,
+    LDN_ERR_ADDR_IN_USE = 98,
+    LDN_ERR_NET_DOWN = 100,
+    LDN_ERR_CONN_RESET = 104,
+    LDN_ERR_NOT_CONNECTED = 107,
 };
 
 #pragma pack(push, 1)
@@ -52,18 +62,18 @@ typedef struct {
 } LdnNodeInfo;
 
 typedef struct {
-    uint8_t node_count_max;
-    uint8_t node_count;
-    uint8_t reserved1[2];
-    uint8_t security_param[16];
+    uint8_t server_random[16];
     uint16_t security_mode;
     uint8_t accept_policy;
-    uint8_t reserved2[3];
-    uint8_t node_latest_update[8];
+    uint8_t version;
+    uint8_t reserved1[2];
+    uint8_t node_count_max;
+    uint8_t node_count;
     LdnNodeInfo nodes[8];
+    uint8_t reserved2[2];
     uint16_t advertise_data_size;
     uint8_t advertise_data[384];
-    uint8_t reserved3[140];
+    uint8_t reserved3[148];
 } LdnSpecificNetworkInfo;
 
 typedef struct {
@@ -105,6 +115,8 @@ typedef struct {
 
 _Static_assert(sizeof(LdnNodeInfo) == 0x40, "LdnNodeInfo size");
 _Static_assert(sizeof(LdnNetworkInfo) == 0x480, "LdnNetworkInfo size");
+_Static_assert(offsetof(LdnNetworkInfo, ldn.nodes) == 0x68, "LDN nodes offset");
+_Static_assert(offsetof(LdnNetworkInfo, ldn.advertise_data) == 0x26c, "LDN advertise data offset");
 
 int ldn_enabled(void);
 

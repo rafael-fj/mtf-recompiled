@@ -37,6 +37,11 @@ Files that contain adapted code say so in their first lines.
 Design ideas taken without code: Savage Wind Recomp (https://github.com/Revivedx/SavageWindRecomp), for the recorder
 thread and the depth twins of `vk_exec_draw.c`.
 
+The public LDN network information and security parameter layouts in
+`runtime/ldn.h` and `runtime/ldn.c` were checked against the
+[libnx LDN header](https://github.com/switchbrew/libnx/blob/34f912a264724258699fe18b3751c26e62dec9bc/nx/include/switch/services/ldn.h)
+(ISC). The port's implementation is independent.
+
 ## Fetched or linked at build time (not in this repository)
 
 | Component | Source | Licence | Used for |

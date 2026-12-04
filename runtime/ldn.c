@@ -40,7 +40,7 @@ static void sock_set_nonblock(SOCKET s, int nb) {
 #include "ldn.h"
 #include "platform/platform.h"
 
-#define LDN_MAGIC 0x314E444Cu /* 'LDN1' */
+#define LDN_MAGIC 0x324E444Cu /* 'LDN2': network info uses the guest ABI layout */
 #define LDN_DEFAULT_PORT 11452
 #define LDN_SUBNET_BASE 0x0A720000u /* 10.114.0.0 */
 #define LDN_SUBNET_MASK 0xFFFF0000u /* 255.255.0.0 */
@@ -116,6 +116,7 @@ typedef struct {
     SOCKET s;
     uint16_t game_port;
     uint16_t real_port;
+    int nonblocking;
 } LdnSock;
 
 static LdnSock g_socks[LDN_MAX_SOCKS];
@@ -132,7 +133,8 @@ static uint16_t base_ctrl_port(void) {
 }
 
 static void signal_state_event(void) {
-    if (g_state_event) kern_signal_system_event(g_state_event);
+    uint64_t event = __atomic_load_n(&g_state_event, __ATOMIC_RELAXED);
+    if (event) kern_signal_system_event(event);
 }
 
 static void wsa_init_once(void) {
@@ -316,7 +318,9 @@ static void ldn_ctrl_thread(void *arg) {
     for (;;) {
         struct sockaddr_in from;
         socklen_t fromlen = sizeof from;
+        plat_mutex_lock(&g_lock);
         int n = recvfrom(g_ctrl_sock, (char *)buf, sizeof buf, 0, (struct sockaddr *)&from, &fromlen);
+        plat_mutex_unlock(&g_lock);
         if (n > 0) handle_ctrl_packet(buf, n, &from);
         else plat_wait_ns(5000000);
     }
@@ -325,7 +329,7 @@ static void ldn_ctrl_thread(void *arg) {
 static void ensure_ctrl_started(int prefer_host_port) {
     wsa_init_once();
     if (!g_wsa_ok) return;
-    if (g_ctrl_sock != INVALID_SOCKET) return;
+    if (g_ctrl_sock != INVALID_SOCKET && (!prefer_host_port || g_ctrl_port == base_ctrl_port())) return;
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET) return;
     BOOL bc = TRUE;
@@ -337,14 +341,13 @@ static void ensure_ctrl_started(int prefer_host_port) {
     uint16_t p = prefer_host_port ? base_ctrl_port() : 0;
     sa.sin_port = htons(p);
     if (bind(s, (const struct sockaddr *)&sa, sizeof sa) != 0) {
-        sa.sin_port = 0;
-        if (bind(s, (const struct sockaddr *)&sa, sizeof sa) != 0) {
-            closesocket(s);
-            return;
-        }
+        rt_log("ldn: failed to bind control UDP port %u (socket error %d)", p, sock_errno());
+        closesocket(s);
+        return;
     }
     socklen_t slen = sizeof sa;
     getsockname(s, (struct sockaddr *)&sa, &slen);
+    if (g_ctrl_sock != INVALID_SOCKET) closesocket(g_ctrl_sock);
     g_ctrl_sock = s;
     g_ctrl_port = ntohs(sa.sin_port);
     if (!g_ctrl_started) {
@@ -370,16 +373,24 @@ void ldn_finalize(void) {
     plat_mutex_lock(&g_lock);
     g_state = LDN_STATE_NONE;
     g_my_node = -1;
+    ldn_attach_state_event(0);
+    memset(&g_net, 0, sizeof g_net);
     plat_mutex_unlock(&g_lock);
 }
 
 uint32_t ldn_get_state(void) { return __atomic_load_n(&g_state, __ATOMIC_RELAXED); }
-void ldn_attach_state_event(uint64_t event_addr) { g_state_event = event_addr; }
+void ldn_attach_state_event(uint64_t event_addr) {
+    __atomic_store_n(&g_state_event, event_addr, __ATOMIC_RELAXED);
+}
 
 uint32_t ldn_open_access_point(void) {
     if (!ldn_enabled()) return LDN_RES_UNAVAILABLE;
     plat_mutex_lock(&g_lock);
     ensure_ctrl_started(1);
+    if (g_ctrl_port != base_ctrl_port()) {
+        plat_mutex_unlock(&g_lock);
+        return LDN_RES_UNAVAILABLE;
+    }
     g_state = LDN_STATE_ACCESS_POINT_OPENED;
     plat_mutex_unlock(&g_lock);
     signal_state_event();
@@ -416,15 +427,27 @@ uint32_t ldn_close_station(void) {
 
 uint32_t ldn_create_network(const LdnNetworkConfig *nc, const LdnSecurityConfig *sc, const LdnUserConfig *uc) {
     if (!ldn_enabled()) return LDN_RES_UNAVAILABLE;
+    uint8_t random[32];
+    if (!plat_random(random, sizeof random)) return LDN_RES_UNAVAILABLE;
     plat_mutex_lock(&g_lock);
     ensure_ctrl_started(1);
-    memset(&g_net, 0, sizeof g_net);
+    if (g_ctrl_port != base_ctrl_port()) {
+        plat_mutex_unlock(&g_lock);
+        return LDN_RES_UNAVAILABLE;
+    }
+    // The guest can supply its room advertisement before creating the network.
+    LdnNetworkInfo next = {0};
+    size_t advertise_size = g_net.ldn.advertise_data_size;
+    if (advertise_size > sizeof next.ldn.advertise_data) advertise_size = sizeof next.ldn.advertise_data;
+    next.ldn.advertise_data_size = (uint16_t)advertise_size;
+    memcpy(next.ldn.advertise_data, g_net.ldn.advertise_data, advertise_size);
+    g_net = next;
+    memcpy(g_net.ldn.server_random, random, sizeof g_net.ldn.server_random);
+    memcpy(g_net.network_id.session_id, random + sizeof g_net.ldn.server_random, sizeof g_net.network_id.session_id);
     memset(g_peers, 0, sizeof g_peers);
     memset(g_ports, 0, sizeof g_ports);
     if (nc) {
         memcpy(g_net.network_id.raw, nc->intent_id, 16);
-        uint64_t sid = plat_now_ns();
-        memcpy(g_net.network_id.session_id, &sid, sizeof sid);
         g_net.common.channel = nc->channel ? nc->channel : 6;
         g_net.ldn.node_count_max = nc->node_count_max ? nc->node_count_max : 8;
         g_net.ldn.nodes[0].local_comm_version = (int16_t)nc->local_comm_version;
@@ -586,7 +609,8 @@ uint32_t ldn_get_ipv4_address(uint32_t *addr_out, uint32_t *mask_out) {
 uint32_t ldn_get_security_parameter(uint8_t out[32]) {
     if (!out) return LDN_RES_UNAVAILABLE;
     plat_mutex_lock(&g_lock);
-    memcpy(out, g_net.ldn.security_param, 32);
+    memcpy(out, g_net.ldn.server_random, sizeof g_net.ldn.server_random);
+    memcpy(out + sizeof g_net.ldn.server_random, g_net.network_id.session_id, sizeof g_net.network_id.session_id);
     plat_mutex_unlock(&g_lock);
     return LDN_RES_OK;
 }
@@ -612,19 +636,19 @@ uint32_t ldn_nifm_ip_info(uint32_t *ip, uint32_t *mask, uint32_t *gw, uint32_t *
 static int map_wsa_errno(int w) {
 #ifdef _WIN32
     switch (w) {
-    case WSAEWOULDBLOCK: return 35;  // EAGAIN / EWOULDBLOCK on Horizon BSD
-    case WSAEADDRINUSE: return 48;
-    case WSAENETDOWN: return 50;
-    case WSAECONNRESET: return 54;
-    case WSAENOTCONN: return 57;
+    case WSAEWOULDBLOCK: return LDN_ERR_WOULD_BLOCK;
+    case WSAEADDRINUSE: return LDN_ERR_ADDR_IN_USE;
+    case WSAENETDOWN: return LDN_ERR_NET_DOWN;
+    case WSAECONNRESET: return LDN_ERR_CONN_RESET;
+    case WSAENOTCONN: return LDN_ERR_NOT_CONNECTED;
     default: return 22; // EINVAL
     }
 #else
-    if (w == EAGAIN || w == EWOULDBLOCK) return 35;
-    if (w == EADDRINUSE) return 48;
-    if (w == ENETDOWN) return 50;
-    if (w == ECONNRESET) return 54;
-    if (w == ENOTCONN) return 57;
+    if (w == EAGAIN || w == EWOULDBLOCK) return LDN_ERR_WOULD_BLOCK;
+    if (w == EADDRINUSE) return LDN_ERR_ADDR_IN_USE;
+    if (w == ENETDOWN) return LDN_ERR_NET_DOWN;
+    if (w == ECONNRESET) return LDN_ERR_CONN_RESET;
+    if (w == ENOTCONN) return LDN_ERR_NOT_CONNECTED;
     return 22;
 #endif
 }
@@ -638,19 +662,20 @@ int ldn_sock_is_fd(int fd) { return get_sock(fd) != NULL; }
 int ldn_sock_last_errno(void) { return g_last_errno; }
 
 int ldn_sock_socket(int family, int type, int proto) {
-    if (!ldn_enabled()) { g_last_errno = 50; return -1; }
+    if (!ldn_enabled()) { g_last_errno = LDN_ERR_NET_DOWN; return -1; }
     wsa_init_once();
-    if (!g_wsa_ok) { g_last_errno = 50; return -1; }
+    if (!g_wsa_ok) { g_last_errno = LDN_ERR_NET_DOWN; return -1; }
     int wf = (family == 2 || family == 0) ? AF_INET : family;
     int wt = (type == 2) ? SOCK_DGRAM : (type == 1) ? SOCK_STREAM : type;
     SOCKET s = socket(wf, wt, proto);
     if (s == INVALID_SOCKET) { g_last_errno = map_wsa_errno(sock_errno()); return -1; }
+    sock_set_nonblock(s, 1);
     BOOL bc = TRUE;
     setsockopt(s, SOL_SOCKET, SO_BROADCAST, (const char *)&bc, sizeof bc);
     plat_mutex_lock(&g_lock);
     int idx = -1;
     for (int i = 0; i < LDN_MAX_SOCKS; i++) if (!g_socks[i].used) { idx = i; break; }
-    if (idx >= 0) g_socks[idx] = (LdnSock){1, s, 0, 0};
+    if (idx >= 0) g_socks[idx] = (LdnSock){.used = 1, .s = s};
     plat_mutex_unlock(&g_lock);
     if (idx < 0) { closesocket(s); g_last_errno = 24; return -1; }
     return LDN_SOCK_FD_BASE + idx;
@@ -697,7 +722,7 @@ int ldn_sock_setsockopt(int fd, int level, int optname, const void *optval, uint
     if (!sk) { g_last_errno = 9; return -1; }
     // Horizon SOL_SOCKET = 0xffff; SO_NONBLOCK = 0x1022, SO_BROADCAST = 0x0020, SO_REUSEADDR = 0x0004
     if (level == 0xffff && optname == 0x1022 && optval && optlen >= 4) {
-        sock_set_nonblock(sk->s, *(const uint32_t *)optval ? 1 : 0);
+        __atomic_store_n(&sk->nonblocking, *(const uint32_t *)optval != 0, __ATOMIC_RELAXED);
         return 0;
     }
     if (level == 0xffff && optname == 0x0020 && optval && optlen >= 4) {
@@ -772,13 +797,22 @@ int64_t ldn_sock_sendto(int fd, const void *buf, uint64_t len, int flags, const 
 }
 
 int64_t ldn_sock_recvfrom(int fd, void *buf, uint64_t len, int flags, void *addr, uint32_t *addrlen) {
-    (void)flags;
+    const int guest_msg_dontwait = 0x80;
     LdnSock *sk = get_sock(fd);
     if (!sk) { g_last_errno = 9; return -1; }
     struct sockaddr_in sa = {0};
-    socklen_t slen = sizeof sa;
-    int got = recvfrom(sk->s, (char *)buf, (int)len, 0, (struct sockaddr *)&sa, &slen);
-    if (got < 0) { g_last_errno = map_wsa_errno(sock_errno()); return -1; }
+    int got;
+    for (;;) {
+        socklen_t slen = sizeof sa;
+        got = recvfrom(sk->s, (char *)buf, (int)len, 0, (struct sockaddr *)&sa, &slen);
+        if (got >= 0) break;
+        g_last_errno = map_wsa_errno(sock_errno());
+        if (g_last_errno != LDN_ERR_WOULD_BLOCK || (flags & guest_msg_dontwait) ||
+            __atomic_load_n(&sk->nonblocking, __ATOMIC_RELAXED)) return -1;
+        int away = kern_core_away();
+        plat_wait_ns(2000000);
+        kern_core_back(&away);
+    }
     if (addr && addrlen && *addrlen >= 16) {
         uint32_t src_ip = sa.sin_addr.s_addr;
         uint16_t src_port = ntohs(sa.sin_port);
