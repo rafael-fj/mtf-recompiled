@@ -103,7 +103,8 @@ Base: clean 1:1 fork (`build/fork/bin/mtf-recomp.exe` via `tools/build_fork.py`)
    - [x] **Native Local Play:** Create a room from the game menu and verify the host responds to discovery on the same PC.
    - [x] **Native Local Play:** Discover and join the room from a second game instance on the same PC.
    - [x] **Native Local Play:** Start a singles match in two instances on the same PC and observe the score advance on the guest.
-   - [ ] **Native Local Play:** Discover and join from a second PC, then complete a match.
+   - [x] **Native Local Play:** Discover and join from a second PC connected through Radmin VPN.
+   - [ ] **Native Local Play:** Verify a complete match between separate PCs.
 7. **Diagnostics, Mods, Distribution & Build Pipeline**
    - [x] Add RecompLauncher SDK support (`recomplauncher.json` Levels 1–3, headless `--prepare`, `RECOMPLAUNCHER_*` env integration) and GitHub Actions `--onedir` release workflow (`.github/workflows/release.yml`).
    - [ ] Port `flight.c` (`FLIGHT`), `vk_crumbs.c`, `prof_win.c`/`perf.c`, `rdoc.c`, `mods_scan.h` (`ROMFS_MODS`/`ROMFS_PATCHES`), `MOUSE_CAMERA`, and `RUMBLE_TRIGGERS`.

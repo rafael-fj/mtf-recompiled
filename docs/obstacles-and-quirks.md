@@ -281,3 +281,10 @@ This catalog tracks every *Mario Tennis Fever*-specific technical obstacle using
 - **Root Cause:** The empty-room query returned a different error than the game's expected invalid-state result. The UDP receive path also ignored `MSG_DONTWAIT`.
 - **Fix:** Return the expected invalid-state result and honor `MSG_DONTWAIT` without blocking a guest core. Read the scan capacity from the correct argument and bind the host to the discovery port after scanning.
 - **Follow-up:** The game still rejected a room until the runtime returned network information in the guest layout and preserved the advertisement set before creation. The host now opens the waiting room and replies to discovery. A match between PCs has yet to be tested.
+
+## 38. Guest Returns to Room Selection After Joining Over VPN
+
+- **Symptom:** The guest finds the room and the LDN join succeeds, but the game returns to room selection on separate PCs.
+- **Root Cause:** Join and sync packets copied the host's self-entry into the guest's routing table. Its loopback address only worked when both instances ran on one PC.
+- **Fix:** On the guest, accept join and sync from the selected host endpoint and use that source address for the host's peer entry.
+- **Verification:** The updated Windows runtime passed `--selftest`, and the players confirmed joining over Radmin VPN from two PCs.

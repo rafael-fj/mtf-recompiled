@@ -263,10 +263,15 @@ static void handle_ctrl_packet(const uint8_t *buf, int len, const struct sockadd
         break;
     case PKT_JOIN_RSP:
     case PKT_SYNC:
-        if (h.payload_len == sizeof(SyncPayload)) {
+        if (h.payload_len == sizeof(SyncPayload) &&
+            (g_state == LDN_STATE_STATION_OPENED || g_state == LDN_STATE_STATION_CONNECTED) &&
+            from->sin_addr.s_addr == g_host_ip && ntohs(from->sin_port) == g_host_port) {
             const SyncPayload *sp = (const SyncPayload *)pl;
             memcpy(&g_net, &sp->net, sizeof g_net);
             memcpy(g_peers, sp->peers, sizeof g_peers);
+            // The host's entry points to itself locally. Use the address that
+            // actually reached this guest, including on a VPN interface.
+            g_peers[0] = (PeerEndpoint){from->sin_addr.s_addr, ntohs(from->sin_port), 1, 0};
             memcpy(g_ports, sp->ports, sizeof g_ports);
             if (h.type == PKT_JOIN_RSP) {
                 g_my_node = h.node_id;
