@@ -342,3 +342,16 @@
   - Fixed `webrtc_broadcast_media` delta detection (`data[1] == 0` -> `(data[1] & 1) == 0`) in [runtime/stream_webrtc.cpp](../runtime/stream_webrtc.cpp) so H.264/AV1 delta frames drop under DataChannel congestion.
   - Fixed silent `closesocket` on WebSocket keyframe bursts in `ws_broadcast_bin` (50 ms `select()` + keyframe retry), updated AV1 WebCodecs string to `av01.0.08M.08` with automatic `VideoDecoder` error downgrade to H.264/VP8, cleared `dcIn = null` on WebRTC disconnect/failure, and widened `stream_host_remote_poll` grace window `500 ms -> 1500 ms` ([runtime/stream_host.c](../runtime/stream_host.c)).
   - Handled `MF_E_NOTACCEPTING` in async Media Foundation encoders ([runtime/stream_hwenc.cpp](../runtime/stream_hwenc.cpp)).
+
+## 2026-12-04 — Native Local Play Room Initialization
+
+- Reproduced the return to the main menu after LDN initialization with `MTF_TRACE=host,ipc`. Traced the first failing branch to the result check after `nn::ldn::SetProtocol`.
+- Changed the override to return an explicit LDN result. Rebuilt and linked a local Windows test runtime, which passed `--selftest` with zero failures.
+- The next run reached `AttachStateChangeEvent` and exposed a second bad return. Preserved the guest event address across SDK calls, returned success explicitly, and cleared the saved address when the session ends. The rebuilt runtime again passed `--selftest`.
+- Returning the expected no-room result from `GetNetworkInfo` let the game reach **Create a room**. The first room creation succeeded in the runtime, but the game remained on its waiting screen because its nonblocking receive was treated as a blocking receive.
+- Corrected the receive flag, the scan capacity argument, and discovery port binding when switching from scanning to hosting.
+- The next run created and then tore down the room. Corrected the guest socket error values, the network information layout, and the security parameter output, and preserved the advertisement provided before room creation.
+- Verified the rebuilt Windows runtime passes `--selftest`, opens the in-game waiting room, and returns a discovery response on loopback containing one player, four slots, and the 220-byte game advertisement. A second game client has yet to join.
+- A second game instance with a separate test profile discovered the room over loopback and joined from the normal menu. The client logged `Connect() -> 0`, the host recorded the new player, and the waiting screen displayed both players.
+- Launched a singles match from the host. The guest received the match settings, rendered the court from Luigi's perspective, and showed the score advance from 0–0 to 1–0.
+- A test over Radmin VPN reached the join handshake but initially returned the guest to room selection. The guest now uses the sender's address for the host peer on join and sync, which keeps game traffic on the VPN. The updated Windows runtime passed `--selftest`, and two players confirmed joining from separate PCs over Radmin VPN.

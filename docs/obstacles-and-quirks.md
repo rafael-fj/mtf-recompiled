@@ -267,3 +267,24 @@ This catalog tracks every *Mario Tennis Fever*-specific technical obstacle using
 - **Root Cause:** (a) `webrtc_broadcast_media` checked `data[1] == 0` instead of `(data[1] & 1) == 0`, never dropping AV1/H.264 delta frames on congestion; (b) `ws_broadcast_bin` skipped `select()` on keyframes and silently called `closesocket()` on `SO_SNDTIMEO`; (c) JS checked `av01.0.04M.08` without `colorSpace` and looped infinitely on decode errors; (d) `pc.onconnectionstatechange` never cleared `dcIn = null` on WebRTC failure, and `500 ms` remote input timeout dropped P2 inputs on tunnel hiccups.
 - **Fix:** Fixed delta-frame bitmask (`stream_webrtc.cpp`), added 50 ms `select()` keyframe backpressure + `av01.0.08M.08` + automatic codec downgrade + `dcIn = null` + `1500 ms` input grace window (`stream_host.c`), and handled `MF_E_NOTACCEPTING` in `stream_hwenc.cpp` (`22e304f`, `d08ec99`).
 - **Verification:** Clean `build/fork/cmake` build + `python tools/check_content.py` (`exit 0`).
+
+## 36. Native Local Play Returns to the Main Menu
+
+- **Symptom:** The game finalizes LDN and returns to the main menu before opening a room.
+- **Root Cause:** The caller checks the result of `nn::ldn::SetProtocol`. The empty override left the input protocol enum in the result register. After that check passed, `AttachStateChangeEvent` reused the result register as an address after SDK calls had put a handle there.
+- **Fix:** Return explicit results from both overrides, preserve the event address across the SDK calls, and clear the stored address when LDN is finalized.
+- **Verification:** The Windows test runtime builds and passes `--selftest`. With these two fixes applied, the game reaches the initial network information query without crashing.
+
+## 37. Native Local Play Stops Before the Lobby
+
+- **Symptom:** The initial network information query aborts the menu flow. After it is corrected, room creation succeeds but the screen can stay on the waiting dialog.
+- **Root Cause:** The empty-room query returned a different error than the game's expected invalid-state result. The UDP receive path also ignored `MSG_DONTWAIT`.
+- **Fix:** Return the expected invalid-state result and honor `MSG_DONTWAIT` without blocking a guest core. Read the scan capacity from the correct argument and bind the host to the discovery port after scanning.
+- **Follow-up:** The game still rejected a room until the runtime returned network information in the guest layout and preserved the advertisement set before creation. The host now opens the waiting room and replies to discovery. A match between PCs has yet to be tested.
+
+## 38. Guest Returns to Room Selection After Joining Over VPN
+
+- **Symptom:** The guest finds the room and the LDN join succeeds, but the game returns to room selection on separate PCs.
+- **Root Cause:** Join and sync packets copied the host's self-entry into the guest's routing table. Its loopback address only worked when both instances ran on one PC.
+- **Fix:** On the guest, accept join and sync from the selected host endpoint and use that source address for the host's peer entry.
+- **Verification:** The updated Windows runtime passed `--selftest`, and the players confirmed joining over Radmin VPN from two PCs.

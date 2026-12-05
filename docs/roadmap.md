@@ -100,6 +100,11 @@ Base: clean 1:1 fork (`build/fork/bin/mtf-recomp.exe` via `tools/build_fork.py`)
    - [x] Multiplayer input selection (`P1..P4`) in `F1` (`runtime/input.c`, `runtime/ov_hid.c`), `ProfanityFilter` crash fix, and split-screen DLAA/DLSS fix (`vk_dlaa.c`).
    - [x] **Phase 1 & 2:** Embedded Browser Streaming host (`runtime/stream_host.c` + `runtime/stream_webrtc.cpp`: VP8 + Opus + WebRTC UDP DataChannel / Cloudflare Tunnel / Local Host + remote P2..P4 inputs).
    - [x] **Phase 3:** Ordered partial-reliability media channel, automatic WebSocket fallback, `Performance`/`Balanced`/`Quality` presets, and 3s player connect/disconnect toasts.
+   - [x] **Native Local Play:** Create a room from the game menu and verify the host responds to discovery on the same PC.
+   - [x] **Native Local Play:** Discover and join the room from a second game instance on the same PC.
+   - [x] **Native Local Play:** Start a singles match in two instances on the same PC and observe the score advance on the guest.
+   - [x] **Native Local Play:** Discover and join from a second PC connected through Radmin VPN.
+   - [ ] **Native Local Play:** Verify a complete match between separate PCs.
 7. **Diagnostics, Mods, Distribution & Build Pipeline**
    - [x] Add RecompLauncher SDK support (`recomplauncher.json` Levels 1–3, headless `--prepare`, `RECOMPLAUNCHER_*` env integration) and GitHub Actions `--onedir` release workflow (`.github/workflows/release.yml`).
    - [ ] Port `flight.c` (`FLIGHT`), `vk_crumbs.c`, `prof_win.c`/`perf.c`, `rdoc.c`, `mods_scan.h` (`ROMFS_MODS`/`ROMFS_PATCHES`), `MOUSE_CAMERA`, and `RUMBLE_TRIGGERS`.
