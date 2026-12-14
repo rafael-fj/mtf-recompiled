@@ -146,6 +146,7 @@ set(MTF_RUNTIME_SOURCES
     runtime/plugin/mod_settings.c
     runtime/plugin/mod_text.c
     runtime/plugin/plugin.c
+    runtime/plugin/probe.c
     runtime/plugin/ui_mods.cpp
     runtime/platform/common.c
     # the in-game settings menu (Minus+Plus, F1, Esc) on Dear ImGui

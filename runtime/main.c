@@ -3,6 +3,7 @@
 //   mtf-recomp.exe [--exefs DIR] [--romfs DIR] [--profile DIR] <mode>
 //     --selftest        layout, dispatch table, host-function registry and memory SVCs; needs no game files
 //     --probe-loader    load and relocate the modules, list overrides and unresolved imports
+//     --probe-plugin    load enabled plugins (e.g. --mod probe) and verify plugin overrides and hooks
 //     --capture-nro     run the game until nn::ro::LoadModule and save the decoded NRO (verified against the NRR)
 //     --boot            run the game with boot checkpoints
 //     (no mode)         run the game
@@ -489,7 +490,7 @@ static const char *beside_exe(const char *path) {
 
 static int usage(const char *argv0) {
     fprintf(stderr, "usage: %s [--exefs DIR] [--romfs DIR] [--profile DIR] [--instance N] [--mod NAME] "
-                    "[--selftest | --probe-loader | --probe-crash-call | --probe-crash-null | --capture-nro | --boot]\n",
+                    "[--selftest | --probe-loader | --probe-plugin | --probe-crash-call | --probe-crash-null | --capture-nro | --boot]\n",
             argv0);
     return 2;
 }
@@ -555,6 +556,7 @@ int main(int argc, char **argv) {
     if (!mode) { rt_boot(); return 0; }
     if (!strcmp(mode, "--selftest")) return selftest();
     if (!strcmp(mode, "--probe-loader")) return probe_loader();
+    if (!strcmp(mode, "--probe-plugin")) return probe_plugin();
     if (!strcmp(mode, "--probe-crash-call")) return probe_crash(0);
     if (!strcmp(mode, "--probe-crash-null")) return probe_crash(1);
     if (!strcmp(mode, "--boot")) { cfg.boot = 1; rt_boot(); return 0; }
