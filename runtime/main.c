@@ -19,6 +19,7 @@
 #include "game_abi.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 #include "sha256.h"
 
 #define MAX_MODULES 16
@@ -487,8 +488,9 @@ static const char *beside_exe(const char *path) {
 }
 
 static int usage(const char *argv0) {
-    fprintf(stderr, "usage: %s [--exefs DIR] [--romfs DIR] [--profile DIR] [--instance N] [--selftest | --probe-loader | "
-                    "--probe-crash-call | --probe-crash-null | --capture-nro | --boot]\n", argv0);
+    fprintf(stderr, "usage: %s [--exefs DIR] [--romfs DIR] [--profile DIR] [--instance N] [--mod NAME] "
+                    "[--selftest | --probe-loader | --probe-crash-call | --probe-crash-null | --capture-nro | --boot]\n",
+            argv0);
     return 2;
 }
 
@@ -540,6 +542,9 @@ int main(int argc, char **argv) {
             *path = argv[i];
         } else if (!strcmp(argv[i], "--instance")) {
             if (++i == argc || atoi(argv[i]) < 1) return usage(argv[0]);
+        } else if (!strcmp(argv[i], "--mod")) {
+            if (++i == argc || !*argv[i]) return usage(argv[0]);
+            plugins_add_cli_mod(argv[i]);
         } else if (!mode && !strncmp(argv[i], "--", 2)) {
             mode = argv[i];
         } else {

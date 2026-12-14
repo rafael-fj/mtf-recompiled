@@ -3,6 +3,7 @@
 #include "cfg.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 #include "../profiles/0400D4201C6EA000/cheats_profile.h"
 
 #include <string.h>
@@ -82,8 +83,9 @@ void cheats_tick(void) {
         memcpy(g_orig, mem, MTF_UNLOCK_BITFIELD_SIZE);
         g_snap_taken = 1;
     }
+    int locked = plugins_session_locked();
     for (int i = 0; i < CHEAT_COUNT; i++) {
-        int want = cfg_bool(kCheatKeys[i]) ? 1 : 0;
+        int want = (!locked && cfg_bool(kCheatKeys[i])) ? 1 : 0;
         if (want) {
             fs_save_profile_mark_tainted();
             achievements_notify_casual("Cheats enabled");

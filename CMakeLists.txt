@@ -143,6 +143,9 @@ set(MTF_RUNTIME_SOURCES
     runtime/vk_usnap.c
     runtime/vk_vma.cpp
     runtime/perfmon.c
+    runtime/plugin/mod_settings.c
+    runtime/plugin/mod_text.c
+    runtime/plugin/plugin.c
     runtime/platform/common.c
     # the in-game settings menu (Minus+Plus, F1, Esc) on Dear ImGui
     runtime/ui/menu.cpp

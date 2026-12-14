@@ -930,15 +930,20 @@ static const char *resolve(void) {
     return !strcmp(v, "pt-BR") || !strcmp(v, "pt") ? "pt-BR" : "en";
 }
 
-const char *menu_text(UiTextId id) {
-    static _Atomic(const char *) lang = "en";
-    static _Atomic unsigned seen = ~0u;
-    if ((unsigned)id >= UI_TEXT_COUNT) return "";
-    unsigned v = cfg_version();   // the menu changes MTF_MENU_LANG live
-    if (v != atomic_load_explicit(&seen, memory_order_relaxed)) {
-        atomic_store_explicit(&lang, resolve(), memory_order_relaxed);
-        atomic_store_explicit(&seen, v, memory_order_relaxed);
+static _Atomic(const char *) g_menu_lang = "en";
+static _Atomic unsigned g_menu_lang_seen = ~0u;
+
+const char *menu_lang(void) {
+    unsigned v = cfg_version();
+    if (v != atomic_load_explicit(&g_menu_lang_seen, memory_order_relaxed)) {
+        atomic_store_explicit(&g_menu_lang, resolve(), memory_order_relaxed);
+        atomic_store_explicit(&g_menu_lang_seen, v, memory_order_relaxed);
     }
-    const char *t = !strcmp(atomic_load_explicit(&lang, memory_order_relaxed), "pt-BR") ? text_pt_br[id] : NULL;
+    return atomic_load_explicit(&g_menu_lang, memory_order_relaxed);
+}
+
+const char *menu_text(UiTextId id) {
+    if ((unsigned)id >= UI_TEXT_COUNT) return "";
+    const char *t = !strcmp(menu_lang(), "pt-BR") ? text_pt_br[id] : NULL;
     return t && *t ? t : text_en[id] ? text_en[id] : "";
 }

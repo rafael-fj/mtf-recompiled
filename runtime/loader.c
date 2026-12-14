@@ -10,6 +10,7 @@
 
 #include "host.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 
 #define RT_MAX_MODULES 16
 
@@ -323,8 +324,9 @@ static void mark_used(int observers, const char *name) {
         if (!strcmp(hostfn_table_name(observers, i), name)) (observers ? obs_used : ovr_used)[i] = 1;
 }
 
-// Order: observer (JUMP_SLOT only), override by name, own definition, other modules in load
-// order, weak -> 0, strong -> named fatal stub. Overrides also replace a module's own symbols.
+// Order: dynamic plugin override, runtime observer (JUMP_SLOT only), runtime override by name, own definition,
+// other modules in load order, weak -> 0, strong -> named fatal stub. Overrides preserve the guest definition (if any)
+// so plugins can chain via call_original.
 static Res resolve(Mod *m, uint32_t si, int jump) {
     Res *cache = jump ? &m->res_jump[si] : &m->res_plain[si];
     if (cache->kind != RES_UNSET) return *cache;
@@ -332,11 +334,14 @@ static Res resolve(Mod *m, uint32_t si, int jump) {
     uint64_t guest = sym_defined(m, si) ? m->pub.base + m->syms[si].value : find_symbol(name, NULL);
     GuestFn f;
     Res r;
-    if (jump && (f = hostfn_observer(name))) {
+    if ((f = hostfn_override_added(name))) {
+        r = (Res){guest ? hostfn_register_observer(name, f, guest) : hostfn_register(name, f), RES_OVERRIDE};
+        mark_used(0, name);
+    } else if (jump && (f = hostfn_observer(name))) {
         r = (Res){hostfn_register_observer(name, f, guest), RES_OBSERVER};
         mark_used(1, name);
     } else if ((f = hostfn_override(name))) {
-        r = (Res){hostfn_register(name, f), RES_OVERRIDE};
+        r = (Res){guest ? hostfn_register_observer(name, f, guest) : hostfn_register(name, f), RES_OVERRIDE};
         mark_used(0, name);
     } else if (guest) {
         r = (Res){guest, RES_GUEST};
@@ -530,6 +535,7 @@ const RtLoaded *ldr_load_image(const char *name, const uint8_t *image, uint64_t 
     rt_log("loaded %-8s at %#llx size %#llx: %llu relocations (%u TLS descriptors left to DT_INIT), %u imports, %u "
            "strong unresolved", m->pub.name, (unsigned long long)m->pub.base, (unsigned long long)m->pub.size,
            (unsigned long long)(m->nrela + m->njmprel + m->relr_count), m->tlsdesc, m->imports, m->strong_unresolved);
+    plugins_module_loaded(m->pub.name, m->pub.base, m->pub.size);
     return &m->pub;
 }
 
@@ -577,6 +583,56 @@ static uint32_t bind_to_new(Mod *k, const Mod *nm) {
         }
     }
     return n;
+}
+
+int ldr_each_export(const char *module, void (*cb)(const char *mod, const char *name, uint64_t addr, void *user),
+                    void *user) {
+    if (!cb) return 0;
+    int total = 0;
+    for (int i = 0; i < nmods; i++) {
+        const Mod *m = &mods[i];
+        if (module && strcmp(m->pub.name, module)) continue;
+        for (uint32_t s = 1; s < m->nsyms; s++) {
+            if (!sym_defined(m, s)) continue;
+            const char *name = sym_name(m, s);
+            if (!*name) continue;
+            cb(m->pub.name, name, m->pub.base + m->syms[s].value, user);
+            total++;
+        }
+    }
+    return total;
+}
+
+// Scans a module's .text for the standard AArch64 PLT stub targeting the GOT slot of R_AARCH64_JUMP_SLOT for `name`:
+//   ADRP x16, page; LDR x17, [x16, #off]; ADD x16, x16, #off; BR x17
+uint64_t ldr_plt_stub(const char *module, const char *name) {
+    if (!module || !name) return 0;
+    const Mod *m = NULL;
+    for (int i = 0; i < nmods; i++)
+        if (!strcmp(mods[i].pub.name, module)) m = &mods[i];
+    if (!m) return 0;
+    uint64_t got = 0;
+    for (uint64_t j = 0; j < m->njmprel; j++) {
+        uint32_t type = (uint32_t)m->jmprel[j].info, si = (uint32_t)(m->jmprel[j].info >> 32);
+        if (type == R_JUMP_SLOT && si && si < m->nsyms && !strcmp(sym_name(m, si), name)) {
+            got = m->pub.base + m->jmprel[j].off;
+            break;
+        }
+    }
+    if (!got) return 0;
+    uint64_t text_start = m->pub.base + m->seg_off[0];
+    uint64_t text_end = text_start + m->seg_size[0];
+    for (uint64_t pc = text_start; pc + 16 <= text_end; pc += 4) {
+        uint32_t i0 = rd32(pc), i1 = rd32(pc + 4), i3 = rd32(pc + 12);
+        if ((i0 & 0x9f00001fu) != 0x90000010u) continue;          // adrp x16, ...
+        if ((i1 & 0xffc003ffu) != 0xf9400211u) continue;          // ldr x17, [x16, #imm]
+        if (i3 != 0xd61f0220u) continue;                          // br x17
+        int64_t imm = (int64_t)(((i0 >> 29) & 3) | (((i0 >> 5) & 0x7ffff) << 2));
+        imm = (imm ^ (1 << 20)) - (1 << 20);
+        uint64_t target = (pc & ~0xFFFull) + (uint64_t)(imm << 12) + (((i1 >> 10) & 0xfff) << 3);
+        if (target == got) return pc;
+    }
+    return 0;
 }
 
 int ldr_in_layout(const char *name) {

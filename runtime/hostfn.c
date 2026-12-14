@@ -13,7 +13,6 @@
 #include "platform/platform.h"
 
 #define MAX_HOSTFN 4096   // dispatch.c holds HOST_CAP / 2 host functions
-#define MAX_ADDED 64
 
 #ifdef _WIN32
 // PE/COFF: the linker sorts .ovr$a < .ovr$m (entries, host.h) < .ovr$z by the text after '$'.
@@ -43,8 +42,8 @@ typedef struct {
 } Slot;
 static Slot slots[MAX_HOSTFN];
 static int nslots;
-static RtHostEntry added[MAX_ADDED];
-static int nadded;
+static RtHostEntry *added;
+static int nadded, cap_added;
 static int sealed;
 
 // The call count (hostfn_calls): one counter per calling thread, each on its own cache line, written only by that
@@ -69,13 +68,49 @@ static GuestFn table_find(const RtHostEntry *start, const RtHostEntry *stop, con
     return NULL;
 }
 
-GuestFn hostfn_override(const char *name) {
-    for (int i = 0; i < nadded; i++)
+// Latest dynamic plugin override wins; NULL if no plugin overrode name.
+GuestFn hostfn_override_added(const char *name) {
+    for (int i = nadded - 1; i >= 0; i--)
         if (!strcmp(added[i].name, name)) return added[i].fn;
-    return table_find(ovr_start, ovr_stop, name);
+    return NULL;
+}
+
+GuestFn hostfn_override(const char *name) {
+    GuestFn f = hostfn_override_added(name);
+    return f ? f : table_find(ovr_start, ovr_stop, name);
+}
+
+GuestFn hostfn_stock(const char *name) {
+    GuestFn f = table_find(ovr_start, ovr_stop, name);
+    return f ? f : table_find(obs_start, obs_stop, name);
 }
 
 GuestFn hostfn_observer(const char *name) { return table_find(obs_start, obs_stop, name); }
+
+void hostfn_add_override(const char *name, GuestFn fn) {
+    if (ldr_count()) rt_fatal("hostfn_add_override(%s) after ldr_load", name);
+    if (nadded == cap_added) {
+        cap_added = cap_added ? cap_added * 2 : 64;
+        RtHostEntry *more = realloc(added, (size_t)cap_added * sizeof *more);
+        if (!more) rt_fatal("hostfn_add_override: out of memory");
+        added = more;
+    }
+    added[nadded++] = (RtHostEntry){name, fn};
+}
+
+int hostfn_added_mark(void) { return nadded; }
+
+void hostfn_added_rollback(int mark) {
+    if (mark < 0 || mark > nadded) return;
+    for (int i = mark; i < nadded; i++) free((void *)added[i].name);
+    nadded = mark;
+}
+
+int hostfn_has_original(uint64_t addr) {
+    uint64_t i = (addr - RT_HOSTFN_BASE) >> 4;
+    if ((addr & 15) || i >= (uint64_t)__atomic_load_n(&nslots, __ATOMIC_ACQUIRE)) return 0;
+    return slots[i].original != 0;
+}
 
 // Linked HOST_OVERRIDE / HOST_OBSERVER entries (the loader reports how many it installed).
 int hostfn_table_size(int observers) {

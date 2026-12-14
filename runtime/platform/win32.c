@@ -429,8 +429,8 @@ uint8_t *plat_file_read(const char *path, uint64_t *size) {
 PlatAppend *plat_append_open(const char *path) {
     wchar_t w[WPATH];
     if (!widen(path, w, WPATH)) return NULL;
-    HANDLE h = CreateFileW(w, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, CREATE_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE h = CreateFileW(w, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     return h == INVALID_HANDLE_VALUE ? NULL : (PlatAppend *)h;
 }
 
@@ -1297,6 +1297,13 @@ int plat_stderr_path(char *out, size_t cap) {
 
 // ---- desktop
 
+int plat_open_url(const char *url) {
+    if (!url || (strncmp(url, "http://", 7) && strncmp(url, "https://", 8))) return 0;
+    wchar_t w[2048];
+    if (!widen(url, w, 2048)) return 0;
+    return (INT_PTR)ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
+}
+
 // ---- dynamic libraries
 
 void *plat_lib_open(const char *name) {
@@ -1307,6 +1314,10 @@ void *plat_lib_open(const char *name) {
 }
 
 void *plat_lib_sym(void *lib, const char *name) { return (void *)GetProcAddress((HMODULE)lib, name); }
+
+void plat_lib_close(void *lib) {
+    if (lib) FreeLibrary((HMODULE)lib);
+}
 
 // ---- machine load: GetSystemTimes for the CPU, PDH (pdh.dll, loaded on first use) for the thermal zones and the GPU
 // engine and adapter memory counters that Task Manager reads.

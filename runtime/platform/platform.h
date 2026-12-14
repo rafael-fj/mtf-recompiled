@@ -371,11 +371,13 @@ int plat_is_wine(void);                                   // 1 when the Windows 
 int plat_stderr_path(char *out, size_t cap);
 
 // ---- desktop: the in-game menu's "Copy system info" and "Open log folder"
+int plat_open_url(const char *url);   // http:// or https:// in the system browser; 1 launched, 0 refused/failed
 
 // ---- dynamic libraries: a library some machines lack (a GPU vendor's), loaded at run time. A bare name is searched
 // in the system directories only. NULL when missing.
 void *plat_lib_open(const char *name);
 void *plat_lib_sym(void *lib, const char *name);   // NULL when missing
+void plat_lib_close(void *lib);
 
 // ---- machine load for the performance overlay (perfmon.c's sampling thread; each call can take milliseconds). A number
 // the system does not give is -1.

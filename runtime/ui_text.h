@@ -389,3 +389,4 @@ enum { UI_DESC_BYTES = 2048 };   // a row's description with its notes (ui/optio
 // The text of id in the menu language: MTF_MENU_LANG ("en", "pt-BR"), unset the system's (Portuguese on a
 // Portuguese Windows, else English). A text the language lacks is the English one.
 const char *menu_text(UiTextId id);
+const char *menu_lang(void);   // active menu language ("en" or "pt-BR")

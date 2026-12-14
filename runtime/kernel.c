@@ -2173,6 +2173,15 @@ void kern_fiber_switch(Cpu *c) {
     fiber_switch_to(t, c, to);
 }
 
+// SwitchToFiber(0): suspend the calling guest thread's current fiber and return to its base thread context.
+int kern_fiber_to_thread(Cpu *c) {
+    RtThread *t = tcur;
+    if (!t || t->cur != c) return 0;
+    if (!t->fiber) return 1;
+    fiber_switch_to(t, c, NULL);
+    return 1;
+}
+
 // GetCurrentFiber() -> x0, NULL on the thread's own context
 void kern_fiber_current(Cpu *c) {
     RtThread *t = tcur;

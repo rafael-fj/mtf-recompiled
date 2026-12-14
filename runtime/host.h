@@ -110,9 +110,14 @@ typedef struct { const char *name; GuestFn fn; } RtHostEntry;
 uint64_t hostfn_register(const char *name, GuestFn fn);    // synthetic address; before hostfn_seal only. The same
                                                            // (name, fn) pair returns the same address
 typedef void (*HostUserFn)(Cpu *c, void *user);
-GuestFn hostfn_override(const char *name);                 // NULL if none
+GuestFn hostfn_override(const char *name);                 // NULL if none (plugin overrides win over linked ones)
+GuestFn hostfn_override_added(const char *name);           // dynamic plugin override only, NULL if none
+GuestFn hostfn_stock(const char *name);                    // runtime's linked HOST_OVERRIDE or HOST_OBSERVER, NULL if none
 GuestFn hostfn_observer(const char *name);                 // NULL if none
-                                                           // ldr_load
+void hostfn_add_override(const char *name, GuestFn fn);    // dynamic override (before ldr_load only)
+int hostfn_added_mark(void);                               // snapshot dynamic override count (for plugin decline rollback)
+void hostfn_added_rollback(int mark);                      // discard dynamic overrides added since mark
+int hostfn_has_original(uint64_t addr);                    // 1 when synthetic slot has a guest definition for rt_original
 const char *hostfn_name(uint64_t addr);                    // name registered at a synthetic address, NULL if none
 void hostfn_seal(void);                                    // build the dispatch table (rt_dispatch_init over every
                                                            // linked module); idempotent; registration ends here
@@ -184,6 +189,9 @@ const RtLoaded *ldr_load_image(const char *name, const uint8_t *image, uint64_t 
 int ldr_in_layout(const char *name);                       // name has a place in the layout (the NRO was lifted)
 const RtLoaded *ldr_module(int i);                         // order: main, subsdk0, sdk
 uint64_t ldr_symbol(const char *name);                     // exported definition, 0 if none
+int ldr_each_export(const char *module, void (*cb)(const char *mod, const char *name, uint64_t addr, void *user),
+                    void *user);                           // enumerates defined symbols (module NULL: all); count called
+uint64_t ldr_plt_stub(const char *module, const char *name);   // PLT stub address for import name in module, 0 if none
 const char *ldr_describe(uint64_t a, char *buf, int n);    // "main+0x1234 (symbol+0x10)", "host <name>", or the address
 uint64_t rt_lifted_function(uintptr_t host);               // guest start of the lifted function holding a host code
                                                            // address, 0 outside the lifted code (main.c)
@@ -211,6 +219,7 @@ void kern_main_stack(uint64_t *base, uint64_t *size);      // the main thread's 
 void kern_run_on_guest_main(void (*fn)(Cpu *c));           // start the guest main host thread, run fn there, join
 int kern_core_away(void);                                  // give the virtual core up around a blocking host wait
 void kern_core_back(int *away);
+int kern_fiber_to_thread(Cpu *c);                          // SwitchToFiber(0): leave current fiber for thread's base context
 void kern_settle_started(uint64_t max_ns);               // started threads reached guest code (ro.c); bounded wait
 void kern_checkpoint(void);                                // preemption point, at every SVC and indirect call
 // A preempt request is pending for the thread (Cpu.thread): its RtThread starts with the flag (kernel.c).
