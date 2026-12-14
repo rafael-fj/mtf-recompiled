@@ -146,6 +146,7 @@ set(MTF_RUNTIME_SOURCES
     runtime/plugin/mod_settings.c
     runtime/plugin/mod_text.c
     runtime/plugin/plugin.c
+    runtime/plugin/ui_mods.cpp
     runtime/platform/common.c
     # the in-game settings menu (Minus+Plus, F1, Esc) on Dear ImGui
     runtime/ui/menu.cpp
@@ -207,7 +208,7 @@ if(MTF_SANITIZE)
     target_link_options(mtf-recomp PRIVATE -fsanitize=${MTF_SANITIZE})
 endif()
 set_source_files_properties(runtime/vk_vma.cpp PROPERTIES COMPILE_OPTIONS "-std=c++17;-Wno-nullability-completeness")
-set_source_files_properties(runtime/ui/menu.cpp runtime/ui/option_rows.cpp PROPERTIES COMPILE_OPTIONS "-std=c++20")
+set_source_files_properties(runtime/ui/menu.cpp runtime/ui/option_rows.cpp runtime/plugin/ui_mods.cpp PROPERTIES COMPILE_OPTIONS "-std=c++20")
 if(WIN32)
     set_source_files_properties(runtime/ui/menu_win.cpp PROPERTIES COMPILE_OPTIONS "-std=c++20")
 else()
