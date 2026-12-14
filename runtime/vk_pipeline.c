@@ -157,7 +157,9 @@ static void cache_path_init(void) {
     char *cut = plat_last_sep(exe);
     if (!cut) return;
     *cut = 0;
-    snprintf(P.cache_path, sizeof P.cache_path, "%s/pipeline-cache.bin", exe);
+    int inst = cfg_instance();
+    if (inst > 1) snprintf(P.cache_path, sizeof P.cache_path, "%s/pipeline-cache-%d.bin", exe, inst);
+    else snprintf(P.cache_path, sizeof P.cache_path, "%s/pipeline-cache.bin", exe);
 }
 
 // Cache data whose header names another device or driver is dropped before Vulkan sees it.
@@ -2906,7 +2908,11 @@ static void keys_open(void) {
     snprintf(K.path, sizeof K.path, "%s", P.cache_path);
     char *slash = strrchr(K.path, '\\'), *fslash = strrchr(K.path, '/');
     if (fslash > slash) slash = fslash;
-    snprintf(slash ? slash + 1 : K.path, sizeof K.path - (size_t)(slash ? slash + 1 - K.path : 0), "pipeline-keys.bin");
+    int inst = cfg_instance();
+    char *dst = slash ? slash + 1 : K.path;
+    size_t left = sizeof K.path - (size_t)(dst - K.path);
+    if (inst > 1) snprintf(dst, left, "pipeline-keys-%d.bin", inst);
+    else snprintf(dst, left, "pipeline-keys.bin");
     FILE *f = fopen(K.path, "rb");
     if (!f) return;
     KeysHeader h;

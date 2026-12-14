@@ -262,8 +262,13 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_APP_TITLE: {
         wchar_t t[128];
         LONG f = g_fps_x10, ms = g_frame_ms_x10;
-        _snwprintf(t, sizeof t / sizeof *t, L"MTF Recomp - %ld.%ld fps (%ld.%ld ms)", f / 10, f % 10,
-                   ms / 10, ms % 10);
+        int inst = cfg_instance();
+        if (inst > 1)
+            _snwprintf(t, sizeof t / sizeof *t, L"MTF Recomp [#%d] - %ld.%ld fps (%ld.%ld ms)", inst, f / 10, f % 10,
+                       ms / 10, ms % 10);
+        else
+            _snwprintf(t, sizeof t / sizeof *t, L"MTF Recomp - %ld.%ld fps (%ld.%ld ms)", f / 10, f % 10,
+                       ms / 10, ms % 10);
         t[sizeof t / sizeof *t - 1] = 0;
         SetWindowTextW(h, t);
         return 0;
@@ -367,7 +372,11 @@ static void window_main(void *arg) {
     // button flashes, and MTF_FULLSCREEN waits for the first activation.
     // MTF_BACKGROUND_WINDOW=1 (test runs): no flashing, never fullscreen at start, and F11 keeps the window's place.
     int background = g_background = cfg_get("MTF_BACKGROUND_WINDOW") && atoi(cfg_get("MTF_BACKGROUND_WINDOW"));
-    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"MTF Recomp", WND_STYLE, CW_USEDEFAULT, CW_USEDEFAULT, ow, oh, NULL,
+    wchar_t title[64];
+    if (cfg_instance() > 1) _snwprintf(title, sizeof title / sizeof *title, L"MTF Recomp [#%d]", cfg_instance());
+    else wcscpy(title, L"MTF Recomp");
+    title[sizeof title / sizeof *title - 1] = 0;
+    g_hwnd = CreateWindowExW(0, wc.lpszClassName, title, WND_STYLE, CW_USEDEFAULT, CW_USEDEFAULT, ow, oh, NULL,
                              NULL, inst, NULL);
     if (!g_hwnd) {
         rt_log("gfx: CreateWindowEx failed (%lu)", GetLastError());

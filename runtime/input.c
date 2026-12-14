@@ -321,7 +321,12 @@ static void input_main(void *arg) {
         input_map_configure();
     }
     plat_mutex_lock(&lock);
-        SDL_PumpEvents();   // hot-plug
+#ifdef _WIN32
+        SDL_PumpEvents();   // hot-plug (Win32 window does not use SDL video)
+#else
+        extern int gfx_window_sdl_active(void);
+        if (!gfx_window_sdl_active()) SDL_PumpEvents();   // video thread pumps SDL events while SDL window is active
+#endif
         SDL_UpdateGamepads();
         if (tick % 50 == 0) open_pad();
         pad_read();

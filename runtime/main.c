@@ -97,13 +97,22 @@ static void log_open(int game) {
     if (cut && (size_t)(cut - dir) + sizeof "/logs" <= sizeof dir) {
         strcpy(cut, "/logs");
         plat_file_mkdir_p(dir);
+        char base[64];
+        const char *custom_log = cfg_get("MTF_LOG_NAME");
+        int inst = cfg_instance();
+        if (custom_log && *custom_log && !strchr(custom_log, '/') && !strchr(custom_log, '\\'))
+            snprintf(base, sizeof base, "%s", custom_log);
+        else if (inst > 1)
+            snprintf(base, sizeof base, "mtf-%d", inst);
+        else
+            snprintf(base, sizeof base, "mtf");
         for (int i = LOG_KEEP - 1; i > 0; i--) {   // mtf.3.log -> mtf.4.log, ..., mtf.log -> mtf.1.log
-            if (i > 1) snprintf(from, sizeof from, "%s/mtf.%d.log", dir, i - 1);
-            else snprintf(from, sizeof from, "%s/mtf.log", dir);
-            snprintf(to, sizeof to, "%s/mtf.%d.log", dir, i);
+            if (i > 1) snprintf(from, sizeof from, "%s/%s.%d.log", dir, base, i - 1);
+            else snprintf(from, sizeof from, "%s/%s.log", dir, base);
+            snprintf(to, sizeof to, "%s/%s.%d.log", dir, base, i);
             if (plat_file_exists(from)) plat_file_replace(from, to);
         }
-        snprintf(g_log_path, sizeof g_log_path, "%s/mtf.log", dir);
+        snprintf(g_log_path, sizeof g_log_path, "%s/%s.log", dir, base);
         g_log_file = plat_append_open(g_log_path);
     }
     if (!g_log_file) {
@@ -478,15 +487,23 @@ static const char *beside_exe(const char *path) {
 }
 
 static int usage(const char *argv0) {
-    fprintf(stderr, "usage: %s [--exefs DIR] [--romfs DIR] [--profile DIR] [--selftest | --probe-loader | "
+    fprintf(stderr, "usage: %s [--exefs DIR] [--romfs DIR] [--profile DIR] [--instance N] [--selftest | --probe-loader | "
                     "--probe-crash-call | --probe-crash-null | --capture-nro | --boot]\n", argv0);
     return 2;
 }
 
 int main(int argc, char **argv) {
+    // Parse --instance before mem_init so cfg_init reads mtf-<N>.ini without allocating on the heap first.
+    for (int i = 1; i + 1 < argc; i++) {
+        if (!strcmp(argv[i], "--instance")) {
+            int n = atoi(argv[++i]);
+            if (n < 1) return usage(argv[0]);
+            cfg_set_instance(n);
+        }
+    }
     game_host_load();
     mem_init();   // first: claim the guest address space before anything else can land there; reads mtf.ini
-    rt_log("version: MTF Recomp %s, game 1.1.1", rt_port_version);
+    rt_log("version: MTF Recomp %s, game 1.1.1%s", rt_port_version, cfg_instance() > 1 ? " (multi-instance)" : "");
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
     plat_crash_hook(crash_handler);
@@ -503,6 +520,11 @@ int main(int argc, char **argv) {
                                   ? beside_exe("profile")
                                   : beside_exe(rt_default_profile);
 #endif
+    static char inst_profile[PLAT_PATH_MAX + 32];
+    if (cfg_instance() > 1 && def_profile && *def_profile) {
+        snprintf(inst_profile, sizeof inst_profile, "%s-%d", def_profile, cfg_instance());
+        def_profile = inst_profile;
+    }
     cfg = (RtConfig){.exefs = beside_exe(rt_default_exefs), .romfs = beside_exe(rt_default_romfs),
                      .profile = def_profile,
                      .gpu = cfg_get("MTF_GPU")};
@@ -516,6 +538,8 @@ int main(int argc, char **argv) {
         if (path) {
             if (++i == argc) return usage(argv[0]);
             *path = argv[i];
+        } else if (!strcmp(argv[i], "--instance")) {
+            if (++i == argc || atoi(argv[i]) < 1) return usage(argv[0]);
         } else if (!mode && !strncmp(argv[i], "--", 2)) {
             mode = argv[i];
         } else {
