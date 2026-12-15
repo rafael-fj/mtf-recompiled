@@ -1558,11 +1558,18 @@ void draw_desc_range(Surface &s, int from, int to, float scale, const Desc **inl
 
         case D_TOGGLE: {
             bool on = d.i_val != 0;
+            float btn_w = 110.0f * scale;
+            float max_x = ImGui::GetWindowContentRegionMax().x;
+            float wrap_x = fmaxf(ImGui::GetCursorPosX() + 120.0f * scale, max_x - btn_w - 16.0f * scale);
+            ImGui::BeginGroup();
             ImGui::AlignTextToFramePadding();
+            ImGui::PushTextWrapPos(wrap_x);
             ImGui::TextUnformatted(d.label.c_str());
-            ImGui::SameLine(fmaxf(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 120.0f * scale,
-                                  ImGui::GetCursorPosX() + 16.0f * scale));
-            if (ImGui::Button(on ? menu_text(UI_MENU_ON) : menu_text(UI_MENU_OFF), ImVec2(110.0f * scale, 0))) {
+            ImGui::PopTextWrapPos();
+            ImGui::EndGroup();
+            if ((ImGui::IsItemHovered() || ImGui::IsItemFocused()) && !d.desc.empty()) hovered_desc = d.desc;
+            ImGui::SameLine(wrap_x + 12.0f * scale);
+            if (ImGui::Button(on ? menu_text(UI_MENU_ON) : menu_text(UI_MENU_OFF), ImVec2(btn_w, 0))) {
                 s.pending.toggle_id = d.id;
                 s.pending.toggle_val = on ? 0 : 1;
             }
@@ -1773,7 +1780,13 @@ void draw_desc_range(Surface &s, int from, int to, float scale, const Desc **inl
                     if (it != g_owners[s.owner].docs.end()) doc = it->second;
                 }
             }
-            if (!doc.empty()) draw_document_md(doc, scale);
+            if (!doc.empty()) {
+                float avail_h = ImGui::GetContentRegionAvail().y;
+                float doc_h = fmaxf(240.0f * scale, avail_h - 48.0f * scale);
+                ImGui::BeginChild("##doc_view", ImVec2(0.0f, doc_h), ImGuiChildFlags_Borders);
+                draw_document_md(doc, scale);
+                ImGui::EndChild();
+            }
             break;
         }
 

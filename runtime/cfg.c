@@ -340,6 +340,11 @@ static const char *file_value(const char *bare) {
 const char *cfg_get(const char *name) {
     const char *env = getenv(name);
     if (env && *env) return env;
+    if (!strcmp(name, "MTF_INSTANCE") && g_instance >= 1) {
+        static char inst_buf[16];
+        snprintf(inst_buf, sizeof inst_buf, "%d", g_instance);
+        return inst_buf;
+    }
     if (strncmp(name, PREFIX, PREFIX_LEN)) return NULL;
     return file_value(name + PREFIX_LEN);
 }

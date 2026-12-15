@@ -71,7 +71,6 @@ static int ncli_mods;
 static int in_init;
 static int game_loaded;
 static int in_module_loaded;
-static int cur_slot = -1;
 
 static struct { void (*cb)(void *); void *user; } loaded_cb[MAX_CALLBACKS];
 static int nloaded_cb;
@@ -562,10 +561,8 @@ static int load_one(const char *name, void *user) {
 
     const char *message = NULL;
     in_init = 1;
-    cur_slot = slot;
     int r = init(&q->api, MTF_PLUGIN_API_VERSION, &message);
     in_init = 0;
-    cur_slot = -1;
 
     if (r) {
         hostfn_added_rollback(mark_sym);
