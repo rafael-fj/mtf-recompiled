@@ -8,6 +8,11 @@ const char *cfg_get(const char *name);
 // Reads mtf.ini once, from mem_init after the address space is claimed and before any setting is read.
 void cfg_init(void);
 
+// Multi-instance slot (1..N, default 1): --instance N or MTF_INSTANCE isolates mtf-N.ini, profile-N, logs/mtf-N.log,
+// pipeline-cache-N.bin, pipeline-keys-N.bin and mesa-cache-N. Call cfg_set_instance before mem_init (no allocation).
+void cfg_set_instance(int n);
+int cfg_instance(void);
+
 // Replaces the loaded keys with those of the file at path (tests). 1 when the file was read.
 
 int cfg_from_env(const char *name);   // the environment sets name

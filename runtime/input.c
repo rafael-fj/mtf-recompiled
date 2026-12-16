@@ -26,6 +26,7 @@
 #include "host.h"
 #include "input.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 #include "stream_host.h"
 #include "ui/menu.h"
 
@@ -321,7 +322,12 @@ static void input_main(void *arg) {
         input_map_configure();
     }
     plat_mutex_lock(&lock);
-        SDL_PumpEvents();   // hot-plug
+#ifdef _WIN32
+        SDL_PumpEvents();   // hot-plug (Win32 window does not use SDL video)
+#else
+        extern int gfx_window_sdl_active(void);
+        if (!gfx_window_sdl_active()) SDL_PumpEvents();   // video thread pumps SDL events while SDL window is active
+#endif
         SDL_UpdateGamepads();
         if (tick % 50 == 0) open_pad();
         pad_read();
@@ -598,12 +604,15 @@ void input_poll(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_
     if (open != was_open) held_off = 1;   // opened or closed: what is held now belongs to the menu
     was_open = open;
     if (held_off && !b) held_off = 0;
-    b |= script_buttons();
-    file_input(&b, a);
+    if (!plugins_session_locked()) {
+        b |= script_buttons();
+        file_input(&b, a);
+    }
     int moved = b != 0;   // someone is playing (input_idle_ns)
     for (int i = 0; i < 4; i++) moved |= a[i] > STICK_ACTIVE || a[i] < -STICK_ACTIVE;
     if (moved) __atomic_store_n(&last_active_ns, plat_now_ns(), __ATOMIC_RELAXED);
     if (open || held_off) b = 0, memset(a, 0, sizeof a);
+    else plugins_input_filter(0, &b, a);
     // MTF_INPUT_RECORD / MTF_INPUT_REPLAY: deterministic poll-indexed input capture & playback
     {
         static int rr_init = 0;
@@ -655,7 +664,7 @@ void input_poll(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_
                 }
             }
         }
-        if (rep_evs) {
+        if (rep_evs && !plugins_session_locked()) {
             while (rep_cur < rep_n && rep_evs[rep_cur].poll <= poll_idx) {
                 rep_b = rep_evs[rep_cur].b;
                 memcpy(rep_a, rep_evs[rep_cur].a, sizeof rep_a);
@@ -766,6 +775,7 @@ void input_poll_player(int player, uint64_t *buttons, int32_t *lx, int32_t *ly, 
             plat_mutex_unlock(&lock);
         }
         if (menu_is_open()) { b = 0; memset(a, 0, sizeof a); }
+        else plugins_input_filter(player, &b, a);
         *buttons = b;
         *lx = a[0], *ly = a[1], *rx = a[2], *ry = a[3];
         return;
@@ -806,12 +816,14 @@ void input_poll_player(int player, uint64_t *buttons, int32_t *lx, int32_t *ly, 
     if (menu_is_open()) {
         b = 0;
         memset(a, 0, sizeof a);
+    } else {
+        plugins_input_filter(player, &b, a);
     }
     *buttons = b;
     *lx = a[0], *ly = a[1], *rx = a[2], *ry = a[3];
 }
 
-int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
+static int pad_read_impl(uint64_t *buttons, int32_t *lx, int32_t *ly, int with_keyboard) {
     static unsigned map_ver = ~0u;
     unsigned ver = cfg_version();
     if (map_ver != ver) {
@@ -825,9 +837,17 @@ int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
     memcpy(a, pad_axes, sizeof a);
     int have = pad != NULL;
     plat_mutex_unlock(&lock);
-    keyboard_read(&b, a);
+    if (with_keyboard) keyboard_read(&b, a);
     *buttons = b, *lx = a[0], *ly = a[1];
     return have;
+}
+
+int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
+    return pad_read_impl(buttons, lx, ly, 1);
+}
+
+int input_pad_read_physical(uint64_t *buttons, int32_t *lx, int32_t *ly) {
+    return pad_read_impl(buttons, lx, ly, 0);
 }
 
 // MTF_RUMBLE_STRENGTH (percent, 0 off) scales the game's amplitudes after MTF_RUMBLE_CURVE (an exponent: under 1

@@ -39,6 +39,7 @@ int gfx_window_refresh_hz(void);
 int vk_dlaa_supported(void);
 #include "input.h"
 #include "platform/platform.h"
+#include "plugin/ui_ext.h"
 #include "ui/menu.h"
 #include "ui_text.h"
 #include "perfmon.h"
@@ -100,7 +101,11 @@ static void set_open(int open) {
     plat_mutex_unlock(&open_lock);
 }
 
-extern "C" int menu_is_open(void) { return g_open.load(std::memory_order_relaxed); }
+extern "C" int menu_clipboard_set(const char *utf8) {
+    return utf8 ? (SDL_SetClipboardText(utf8) ? 1 : 0) : 0;
+}
+
+extern "C" int menu_is_open(void) { return g_open.load(std::memory_order_relaxed) || ui_mods_takes_input(); }
 extern "C" void menu_toggle(void) {
     if (!g_failed.load()) set_open(!g_open.load());
 }
@@ -171,7 +176,9 @@ static int stick_to_dpad(int32_t lx, int32_t ly) {
 static void pad_events(ImGuiIO &io, int reset) {
     uint64_t b;
     int32_t lx, ly;
-    int have = input_pad_read(&b, &lx, &ly);
+    int have = (io.WantTextInput || ui_mods_osk_open())
+             ? input_pad_read_physical(&b, &lx, &ly)
+             : input_pad_read(&b, &lx, &ly);
     if (have) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     else io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
     stick_dir = stick_to_dpad(lx, ly);
@@ -316,7 +323,7 @@ extern "C" void menu_vk_release(void) {
 // working directory) as menu-test-<frame>-<page>.png; after the last tab the menu closes.
 // MTF_MENU_TEST_SET=<frame>:<key>=<value>[,<key>=<value>...][;<frame>:...]: cfg_set of each key (MTF_ prefix optional)
 // at that presented frame, menu open or not. mtf.ini is written only by the pseudo-key SAVE=1.
-enum { TAB_SCREEN, TAB_GRAPHICS, TAB_GAME, TAB_SOUND, TAB_CONTROLS, TAB_MULTIPLAYER, TAB_CHEATS, TAB_MENU, TAB_ADVANCED, TAB_COUNT };
+enum { TAB_SCREEN, TAB_GRAPHICS, TAB_GAME, TAB_SOUND, TAB_CONTROLS, TAB_MULTIPLAYER, TAB_MODS, TAB_CHEATS, TAB_MENU, TAB_ADVANCED, TAB_COUNT };
 enum { TEST_PAGE_FRAMES = 30, TEST_SETS = 16 };
 struct TestSet { uint64_t frame; char key[64], value[64]; };
 static struct {
@@ -1396,10 +1403,23 @@ static void restart_confirm(void) {
 
 static const UiTextId kTabNames[TAB_COUNT] = {UI_MENU_TAB_SCREEN,   UI_MENU_TAB_GRAPHICS,    UI_MENU_TAB_GAME,
                                               UI_MENU_TAB_SOUND,    UI_MENU_TAB_CONTROLS,    UI_MENU_TAB_MULTIPLAYER,
-                                              UI_MENU_TAB_CHEATS,   UI_MENU_TAB_MENU,        UI_MENU_TAB_ADVANCED};
+                                              UI_MENU_TAB_MODS,     UI_MENU_TAB_CHEATS,      UI_MENU_TAB_MENU,
+                                              UI_MENU_TAB_ADVANCED};
 static int g_tab;               // the tab shown
 static int g_tab_request = -1;  // select this tab at the next layout; -1 none
 static int g_focus_page = -1;   // the page whose first row takes the cursor at its next layout
+
+static void open_core_page(const char *core_page) {
+    if (!core_page) return;
+    if (!strcmp(core_page, "core:mods")) g_tab_request = TAB_MODS;
+    else if (!strcmp(core_page, "core:settings/graphics")) g_tab_request = TAB_GRAPHICS;
+    else if (!strcmp(core_page, "core:settings/game")) g_tab_request = TAB_GAME;
+    else if (!strcmp(core_page, "core:settings/sound")) g_tab_request = TAB_SOUND;
+    else if (!strcmp(core_page, "core:settings/controls")) g_tab_request = TAB_CONTROLS;
+    else if (!strcmp(core_page, "core:settings/advanced")) g_tab_request = TAB_ADVANCED;
+    else if (!strncmp(core_page, "core:settings", 13)) g_tab_request = TAB_SCREEN;
+    set_open(1);
+}
 
 // ---- the window: title, tabs (L / R or Q / E switch), the page, and the bottom row with "Restart now" (after a change
 // read at start), "Continue" and "Quit game". B on the gamepad and Esc close it.
@@ -1444,11 +1464,13 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
         }
     }
 
-    int step = g_modal || binds_modal()                                                                 ? 0
+    int extra_tabs = ui_mods_extra_tab_count();
+    int total_tabs = TAB_COUNT + extra_tabs;
+    int step = g_modal || binds_modal() || ImGui::GetIO().WantTextInput                                ? 0
              : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
              : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1
                                                                                                         : 0;
-    if (step) g_tab_request = (g_tab + step + TAB_COUNT) % TAB_COUNT;
+    if (step) g_tab_request = (g_tab + step + total_tabs) % total_tabs;
     if (g_tab_request >= 0) g_focus_page = g_tab_request;   // the new page's first row takes the cursor
     bool was_modal = g_modal || binds_modal();
     g_modal = false;
@@ -1474,10 +1496,22 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
             case TAB_SOUND: tab_sound(scale); break;
             case TAB_CONTROLS: tab_controls(scale); break;
             case TAB_MULTIPLAYER: tab_multiplayer(scale); break;
+            case TAB_MODS: ui_mods_draw_tab_mods(scale); break;
             case TAB_CHEATS: tab_cheats(scale); break;
             case TAB_MENU: tab_menu(scale); break;
             case TAB_ADVANCED: tab_advanced(scale); break;
             }
+            ImGui::EndTabItem();
+        }
+        for (int e = 0; e < extra_tabs; e++) {
+            int k = TAB_COUNT + e;
+            char label[192];
+            ui_mods_extra_tab_label(e, label, sizeof label);
+            if (!ImGui::BeginTabItem(label, nullptr, g_tab_request == k ? ImGuiTabItemFlags_SetSelected : 0)) continue;
+            g_tab = k;
+            g_focus_page = -1;
+            ImGui::Spacing();
+            ui_mods_draw_extra_tab(e, scale);
             ImGui::EndTabItem();
         }
         g_tab_request = -1;
@@ -1511,6 +1545,9 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
         gfx_window_request_close();
     }
     restart_confirm();
+    int mods_modal = 0;
+    ui_mods_draw_overlays(w, h, scale, 1, &mods_modal);
+    if (mods_modal) g_modal = true;
     if (!was_modal && !g_modal &&
         (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
         set_open(0);
@@ -1896,7 +1933,14 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     if (!g_test.parsed) test_parse();
     if (g_test.next_set < g_test.n_sets && frame >= g_test.sets[g_test.next_set].frame) test_apply_sets(frame);
     perf_tick(plat_now_ns(), t);
+    static bool core_opener_set = false;
+    if (!core_opener_set) {
+        core_opener_set = true;
+        ui_mods_set_core_opener(open_core_page);
+    }
     bool mp_toast = mp_toast_active();
+    bool mods_overlay = ui_mods_overlay_active() != 0;
+    bool mods_input = ui_mods_takes_input() != 0;
     bool open = g_open.load(std::memory_order_relaxed);
     if (!open) {
         if (g_save_pending) g_save_pending = opt_save_tick(1);   // closed: the last change goes to mtf.ini now
@@ -1906,7 +1950,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && !update_toast_active() && !mp_toast) {
+        } else if (!g_perf_mode && !update_toast_active() && !mp_toast && !mods_overlay && !mods_input) {
             return 0;
         }
     }
@@ -1942,13 +1986,14 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
         g_last_ns = 0;
         g_focus_page = g_tab_request >= 0 ? g_tab_request : g_tab;   // opening: the first row has the cursor
         if (GImGui->OpenPopupStack.Size) ImGui::ClosePopupToLevel(0, false);   // a confirmation left open on closing
+        if (!open) ui_mods_on_menu_close();
         g_modal = false;
     }
     io.DisplaySize = ImVec2((float)t->width, (float)t->height);
     double dt = g_last_ns ? (t0 - g_last_ns) / 1e9 : 1 / 60.0;
     io.DeltaTime = (float)(dt < 1e-4 ? 1e-4 : dt > 0.1 ? 0.1 : dt);
     g_last_ns = t0;
-    if (!open) {   // the overlay alone: no input reaches ImGui
+    if (!open && !mods_input) {   // the overlay alone: no input reaches ImGui
     } else if (g_test.page < 0) {
         drain_events(io);
         pad_events(io, reset);
@@ -1959,7 +2004,14 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     }
     ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame();
-    if (open) layout_menu(t->width, t->height, scale);
+    if (open) {
+        layout_menu(t->width, t->height, scale);
+    } else if (mods_overlay || mods_input) {
+        if (mods_input)
+            ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2((float)t->width, (float)t->height),
+                                                          IM_COL32(0, 0, 0, 120));
+        ui_mods_draw_overlays(t->width, t->height, scale, 0, nullptr);
+    }
     perf_draw(t, scale);
     update_toast_draw(t, scale);
     mp_toast_draw(t, scale);

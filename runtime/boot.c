@@ -15,6 +15,7 @@
 #include "diag_watch.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 
 #define SYM_INIT_START "_ZN2nn4init5StartEmmPFvvES2_S2_"
 #define CTOR_DONE 2   // a module's constructor flag after its DT_INIT ran the init_array
@@ -128,11 +129,14 @@ void rt_boot(void) {
     int warm_up = !rt_config()->boot;
     if (warm_up) vk_pipeline_async_enable();
     PlatThread *warm = warm_up ? plat_thread_new(prewarm_main, NULL, "prewarm") : NULL;
+    if (!rt_config()->capture_nro) plugins_load();
     ldr_load(rt_config()->exefs);
+    if (!rt_config()->capture_nro) plugins_game_loaded();
     cb_addr[0] = hostfn_register("<rtld loader_ready>", cb_loader_ready);
     cb_addr[1] = hostfn_register("<rtld module_inits>", cb_module_inits);
     cb_addr[2] = hostfn_register("<rtld module_finis>", cb_module_finis);
     hostfn_seal();
+    if (!rt_config()->capture_nro) plugins_started();
     diag_watch_init();   // MTF_WATCH: needs the lifted modules linked
     uint64_t held = plat_now_ms();
     if (warm) plat_thread_join(warm);

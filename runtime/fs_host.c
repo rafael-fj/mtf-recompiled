@@ -989,9 +989,7 @@ static void unmount(const char *name) {
         }
     plat_mutex_unlock(&lock);
     plat_mutex_unlock(&tx_lock);
-    size_t n = name ? strlen(name) : 0;
-    char probe[40];
-    if (!n || n >= 32 || (snprintf(probe, sizeof probe, "%s:", name), !romfs_owns(probe)))
+    if (!name || !*name || strlen(name) >= 32 || !romfs_unmount(name))
         rt_fatal("fs: unmount of unknown mount %s", name ? name : "(null)");
 }
 
@@ -1216,9 +1214,8 @@ static uint32_t delete_recursive(const char *path) {
 }
 
 static uint32_t open_directory(uint64_t *out, const char *path, int mode) {
-    if (romfs_owns(path)) rt_fatal("fs: OpenDirectory on the RomFS (%s) is not implemented", path);
     char p[PATH_CAP];
-    uint32_t r = host_path(path, p, sizeof p);
+    uint32_t r = romfs_owns(path) ? romfs_host_path(path, p, sizeof p) : host_path(path, p, sizeof p);
     if (r) return r;
     if (!out || mode < 1 || mode > 3) return FS_R_INVALID_ARGUMENT;
     if (plat_fs_kind(p) != PLAT_FS_DIR) return FS_R_PATH_NOT_FOUND;

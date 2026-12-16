@@ -110,6 +110,15 @@ struct RtThread {
 static PlatMutex G = PLAT_MUTEX_INIT;
 static struct { int type; void *obj; } g_h[MAX_H];
 static _Thread_local RtThread *tcur;
+// Never let the compiler cache the host thread's TLS slot address in a register
+// across a fiber switch (a suspended fiber may resume on a different host thread).
+static __attribute__((noinline)) RtThread *tcur_get(void) {
+    RtThread *t;
+    __asm__ volatile("" ::: "memory");
+    t = tcur;
+    __asm__ volatile("" : "+r"(t) :: "memory");
+    return t;
+}
 _Static_assert(offsetof(RtThread, preempt) == 0, "host.h kern_preempt_pending reads the first int");
 _Static_assert(offsetof(RtThread, host_depth) == sizeof(int), "host.h kern_host_depth reads the second int");
 static RtThread *g_all, *g_wait, *g_main;
@@ -1370,7 +1379,7 @@ static void thread_main(void *p) {
         rt_fatal("guest thread %#x: entry %s returned (Horizon threads end with ExitThread)", t->handle,
                  ldr_describe(t->entry, d, sizeof d));
     }
-    thread_finish(tcur);
+    thread_finish(tcur_get());
     return;
 }
 
@@ -1426,7 +1435,7 @@ static void guest_main(void *p) {
     Cpu *c;
     kern_main_thread(&c);
     if (!plat_jmp_save(&tcur->exit_jmp)) fn(c);
-    thread_finish(tcur);
+    thread_finish(tcur_get());
     return;
 }
 
@@ -2054,11 +2063,11 @@ static Fiber *fiber_find(uint64_t addr) {
     return f;
 }
 
-static void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to);
+static __attribute__((noinline)) void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to);
 
 // After a host fiber switch: release the context left behind, and finish an ExitThread issued on a fiber.
 static void fiber_resumed(void) {
-    RtThread *t = tcur;
+    RtThread *t = tcur_get();
     rt_fpcr_sync(t->cur);   // the host fiber resumes with its own MXCSR (platform.h fibers switch it)
     if (t->leaving) {
         __atomic_store_n(&t->leaving->running, 0, __ATOMIC_RELEASE);
@@ -2071,18 +2080,18 @@ static void fiber_main(void *p) {
     Fiber *f = p;
     fiber_resumed();
     Cpu *c = f->cpu;
-    tcur->host_depth = 0;   // a new fiber starts at the top level; each context restores its own depth on resume
+    tcur_get()->host_depth = 0;   // a new fiber starts at the top level; each context restores its own depth on resume
     uint64_t next = rt_call(c, f->func, 1, f->arg);
     f->state = F_DONE;
     Fiber *n = NULL;
     if (next && !(n = fiber_find(next)))
         rt_fatal("fiber %#llx returned %#llx, which is not an initialized fiber", (unsigned long long)f->addr,
                  (unsigned long long)next);
-    fiber_switch_to(tcur, c, n);   // NULL: back to the thread's own context
+    fiber_switch_to(tcur_get(), c, n);   // NULL: back to the thread's own context
     rt_fatal("fiber %#llx resumed after it finished", (unsigned long long)f->addr);
 }
 
-static void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to) {
+static __attribute__((noinline)) void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to) {
     if (!t->base_fiber) {
         t->base_fiber = plat_fiber_self();
         if (!t->base_fiber) rt_fatal("kernel: cannot make the thread a fiber");
@@ -2109,7 +2118,9 @@ static void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to) {
     t->cur = dst;
     int depth = t->host_depth;
     plat_fiber_switch(to ? to->host : t->base_fiber);
-    t->host_depth = depth;
+    // After plat_fiber_switch, a suspended fiber may resume on a different host
+    // thread (tcur != t); restore depth on the resuming thread, not the old one.
+    tcur_get()->host_depth = depth;
     fiber_resumed();
 }
 
@@ -2165,21 +2176,152 @@ void kern_fiber_finalize(Cpu *c) {
 
 // SwitchToFiber(x0 FiberType*)
 void kern_fiber_switch(Cpu *c) {
-    RtThread *t = tcur;
+    RtThread *t = tcur_get();
     if (!t) rt_fatal("SwitchToFiber on a host thread");
+    if (!c->x[0]) {
+        if (t->fiber) fiber_switch_to(t, c, NULL);
+        return;
+    }
     Fiber *to = fiber_find(c->x[0]);
     if (!to) rt_fatal("SwitchToFiber(%#llx): not an initialized fiber", (unsigned long long)c->x[0]);
     if (to == t->fiber) return;
     fiber_switch_to(t, c, to);
 }
 
+// SwitchToFiber(0): suspend the calling guest thread's current fiber and return to its base thread context.
+int kern_fiber_to_thread(Cpu *c) {
+    RtThread *t = tcur_get();
+    if (!t || t->cur != c) return 0;
+    if (!t->fiber) return 1;
+    fiber_switch_to(t, c, NULL);
+    return 1;
+}
+
 // GetCurrentFiber() -> x0, NULL on the thread's own context
 void kern_fiber_current(Cpu *c) {
-    RtThread *t = tcur;
+    RtThread *t = tcur_get();
     c->x[0] = t && t->fiber ? t->fiber->addr : 0;
+}
+
+typedef struct {
+    uint32_t handle, tid;
+    int prio, eprio, cur_core, started, wkind, preempt, depth, ap_pending;
+    int in_core_wait, have_rip;
+    uint16_t tlr_dis, tlr_flg;
+    uint64_t mask, waddr, wkey, fiber, fiber_fn, entry, pc, lr, rip;
+} DumpRow;
+
+void kern_dump_threads(void) {
+    uint32_t owners[NCORE] = {0};
+    DumpRow rows[64];
+    int n = 0;
+    lock();
+    for (int i = 0; i < NCORE; i++) owners[i] = g_core_owner[i] ? g_core_owner[i]->handle : 0;
+    for (RtThread *t = g_all; t && n < 64; t = t->all) {
+        if (t->exited) continue;
+        DumpRow *r = &rows[n++];
+        memset(r, 0, sizeof *r);
+        r->handle = t->handle;
+        r->tid = t->tid;
+        r->prio = t->prio;
+        r->eprio = eff_prio(t);
+        r->cur_core = t->cur_core;
+        r->mask = t->mask;
+        r->started = t->started;
+        r->wkind = t->wkind;
+        r->waddr = t->waddr;
+        r->wkey = t->wkey;
+        r->preempt = __atomic_load_n(&t->preempt, __ATOMIC_RELAXED);
+        r->depth = __atomic_load_n(&t->host_depth, __ATOMIC_RELAXED);
+        r->ap_pending = t->ap_pending;
+        for (RtThread *w = g_core_wait; w; w = w->cnext)
+            if (w == t) {
+                r->in_core_wait = 1;
+                break;
+            }
+        if (t->tlr) {
+            volatile uint16_t *tl = ap_tlr(t);
+            r->tlr_dis = tl[0];
+            r->tlr_flg = tl[1];
+        }
+        r->fiber = t->fiber ? t->fiber->addr : 0;
+        r->fiber_fn = t->fiber ? t->fiber->func : 0;
+        r->entry = t->entry;
+        r->pc = t->cur ? t->cur->pc : 0;
+        r->lr = t->cur ? t->cur->x[30] : 0;
+        if (t->cur_core >= 0 && t->hthr) {
+            uint64_t rip = 0, rsp = 0;
+            if (plat_intr_stop(t->hthr, &rip, &rsp)) {
+                plat_intr_resume(t->hthr, 0);
+                r->rip = rip;
+                r->have_rip = 1;
+            }
+        }
+    }
+    unlock();
+
+    char core_buf[192];
+    int co = 0;
+    for (int i = 0; i < NCORE; i++) {
+        int rem = (int)sizeof core_buf - co;
+        if (rem <= 0) break;
+        co += snprintf(core_buf + co, (size_t)rem, "%sc%d=%#x", i ? " " : "", i, owners[i]);
+    }
+    rt_log("kernel: thread dump (%d live): %s", n, core_buf);
+
+    for (int i = 0; i < n; i++) {
+        const DumpRow *r = &rows[i];
+        const char *st = r->cur_core >= 0     ? "run"
+                       : r->in_core_wait    ? "core_wait"
+                       : r->wkind == W_LOCK ? "lock"
+                       : r->wkind == W_CONDVAR ? "cv"
+                       : r->wkind == W_ADDRESS ? "addr"
+                       : r->wkind == W_SYNC    ? "sync"
+                       : !r->started           ? "new"
+                                               : "sleep/host";
+        char pc_d[96], lr_d[96], en_d[96], ff_d[96], rip_d[160] = "";
+        if (r->pc) ldr_describe(r->pc, pc_d, sizeof pc_d);
+        else snprintf(pc_d, sizeof pc_d, "-");
+        if (r->lr) ldr_describe(r->lr, lr_d, sizeof lr_d);
+        else snprintf(lr_d, sizeof lr_d, "-");
+        if (r->entry) ldr_describe(r->entry, en_d, sizeof en_d);
+        else snprintf(en_d, sizeof en_d, "main");
+        if (r->fiber_fn) ldr_describe(r->fiber_fn, ff_d, sizeof ff_d);
+        else snprintf(ff_d, sizeof ff_d, "-");
+        if (r->have_rip) {
+            uint64_t gfn = rt_lifted_function((uintptr_t)r->rip);
+            if (gfn) {
+                char gd[96];
+                ldr_describe(gfn, gd, sizeof gd);
+                snprintf(rip_d, sizeof rip_d, " host_rip=lifted(%s)", gd);
+            } else {
+                char mn[128] = "?";
+                uintptr_t m = 0;
+                plat_module_of((uintptr_t)r->rip, mn, sizeof mn, &m);
+                snprintf(rip_d, sizeof rip_d, " host_rip=%s+%#llx", mn, (unsigned long long)(r->rip - m));
+            }
+        }
+        rt_log("kernel:   %#x tid=%u st=%s core=%d p=%d(eff=%d) mask=%#llx "
+               "pre=%d depth=%d ap=%d tlr=%u/%u w=(%#llx,%#llx) fiber=%#llx(%s) "
+               "entry=%s pc=%s lr=%s%s",
+               r->handle, r->tid, st, r->cur_core, r->prio, r->eprio,
+               (unsigned long long)r->mask, r->preempt, r->depth, r->ap_pending,
+               (unsigned)r->tlr_dis, (unsigned)r->tlr_flg,
+               (unsigned long long)r->waddr, (unsigned long long)r->wkey,
+               (unsigned long long)r->fiber, ff_d, en_d, pc_d, lr_d, rip_d);
+    }
 }
 
 HOST_OVERRIDE(KERN_SYM_INITIALIZE_FIBER, kern_fiber_initialize);
 HOST_OVERRIDE(KERN_SYM_FINALIZE_FIBER, kern_fiber_finalize);
 HOST_OVERRIDE(KERN_SYM_SWITCH_TO_FIBER, kern_fiber_switch);
 HOST_OVERRIDE(KERN_SYM_GET_CURRENT_FIBER, kern_fiber_current);
+
+static void kern_assert_fail(Cpu *c) {
+    const char *expr = c->x[0] ? (const char *)c->x[0] : "?";
+    const char *file = c->x[1] ? (const char *)c->x[1] : "?";
+    uint32_t line = (uint32_t)c->x[2];
+    const char *func = c->x[3] ? (const char *)c->x[3] : "?";
+    rt_fatal("GUEST ASSERT: %s (%s:%u in %s)", expr, file, line, func);
+}
+HOST_OVERRIDE("__assert_fail", kern_assert_fail);

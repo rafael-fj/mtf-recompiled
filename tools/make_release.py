@@ -275,7 +275,7 @@ def build_runtime_lib(llvm_dir: Path, deps_dir: Path, out_lib_dir: Path) -> None
         elif ext == ".cpp":
             if rel == "runtime/vk_vma.cpp":
                 extra = ["-std=c++17", "-Wno-nullability-completeness"]
-            elif rel in ("runtime/ui/menu.cpp", "runtime/ui/menu_win.cpp", "runtime/ui/option_rows.cpp"):
+            elif rel in ("runtime/ui/menu.cpp", "runtime/ui/menu_win.cpp", "runtime/ui/option_rows.cpp", "runtime/plugin/ui_mods.cpp"):
                 extra = ["-std=c++20"]
             elif rel.startswith("runtime/third_party/imgui/"):
                 extra = ["-std=c++17", "-w"]

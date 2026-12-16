@@ -19,7 +19,7 @@ set(MTF_SANITIZE "" CACHE STRING "Comma-separated sanitizers for the host runtim
 set(MTF_OUTPUT_DIR "${PROJECT_SOURCE_DIR}/build/bin" CACHE PATH "Where mtf-recomp.exe and its DLLs go (the installer uses its own)")
 
 if(NOT MTF_GENERATED_DIRS)
-    message(FATAL_ERROR "Set MTF_GENERATED_DIRS to the lifted module directories (tools/build_windows.ps1 does)")
+    message(FATAL_ERROR "Set MTF_GENERATED_DIRS to the lifted module directories (tools/build_fork.py does)")
 endif()
 if(NOT EXISTS "${MTF_GLUE_DIR}/modules.c" OR NOT EXISTS "${MTF_GLUE_DIR}/layout.h")
     message(FATAL_ERROR "Run recomp/glue.py before building: ${MTF_GLUE_DIR}/modules.c is missing")
@@ -143,6 +143,11 @@ set(MTF_RUNTIME_SOURCES
     runtime/vk_usnap.c
     runtime/vk_vma.cpp
     runtime/perfmon.c
+    runtime/plugin/mod_settings.c
+    runtime/plugin/mod_text.c
+    runtime/plugin/plugin.c
+    runtime/plugin/probe.c
+    runtime/plugin/ui_mods.cpp
     runtime/platform/common.c
     # the in-game settings menu (Minus+Plus, F1, Esc) on Dear ImGui
     runtime/ui/menu.cpp
@@ -204,7 +209,7 @@ if(MTF_SANITIZE)
     target_link_options(mtf-recomp PRIVATE -fsanitize=${MTF_SANITIZE})
 endif()
 set_source_files_properties(runtime/vk_vma.cpp PROPERTIES COMPILE_OPTIONS "-std=c++17;-Wno-nullability-completeness")
-set_source_files_properties(runtime/ui/menu.cpp runtime/ui/option_rows.cpp PROPERTIES COMPILE_OPTIONS "-std=c++20")
+set_source_files_properties(runtime/ui/menu.cpp runtime/ui/option_rows.cpp runtime/plugin/ui_mods.cpp PROPERTIES COMPILE_OPTIONS "-std=c++20")
 if(WIN32)
     set_source_files_properties(runtime/ui/menu_win.cpp PROPERTIES COMPILE_OPTIONS "-std=c++20")
 else()
@@ -217,8 +222,9 @@ set_source_files_properties(runtime/third_party/imgui/imgui.cpp runtime/third_pa
 
 if(WIN32)
     target_compile_definitions(mtf-recomp PRIVATE ${MTF_CPU_DEFINE} MTF_RUNTIME_SPLIT MTF_PORT_VERSION="${MTF_PORT_VERSION_STR}" _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+    set_target_properties(mtf-recomp PROPERTIES ENABLE_EXPORTS ON)
     # A 16 MiB main-thread stack: the guest's boot runs on it before the first guest thread exists.
-    target_link_options(mtf-recomp PRIVATE -fuse-ld=lld -Wl,--stack,16777216 -Wl,--error-limit=0 -Wl,--export-all-symbols,--out-implib,${CMAKE_CURRENT_BINARY_DIR}/libmtf-recomp.dll.a)
+    target_link_options(mtf-recomp PRIVATE -fuse-ld=lld -Wl,--stack,16777216 -Wl,--error-limit=0 -Wl,--export-all-symbols)
     target_link_libraries(mtf-recomp PRIVATE vulkan-1 SDL3 opus vpx datachannel juice srtp2 usrsctp mbedtls mbedx509 mbedcrypto everest p256m iphlpapi psapi bcrypt user32 gdi32 dwmapi imm32 winmm ole32 oleaut32 mfplat mfuuid shell32 uuid pdh rstrtmgr ws2_32 winhttp)
 
     add_library(mtf-game SHARED
@@ -230,7 +236,7 @@ if(WIN32)
     target_compile_definitions(mtf-game PRIVATE MTF_GAME_DLL)
     target_compile_options(mtf-game PRIVATE -O2 -g -Wall -fno-strict-aliasing ${MTF_MARCH})
     target_link_options(mtf-game PRIVATE -fuse-ld=lld -Wl,--error-limit=0)
-    target_link_libraries(mtf-game PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/libmtf-recomp.dll.a")
+    target_link_libraries(mtf-game PRIVATE mtf-recomp)
     set_target_properties(mtf-game PROPERTIES
         PREFIX ""
         OUTPUT_NAME "mtf-game"

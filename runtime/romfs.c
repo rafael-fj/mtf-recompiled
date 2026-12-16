@@ -14,13 +14,14 @@
 
 #define MAX_OPEN 4096
 #define MAX_FILES 64
+#define MAX_ROMFS_MOUNTS 16
 
 typedef struct { char path[256]; uint64_t size; } Entry;   // path relative to the RomFS root
 
 static Entry files[MAX_FILES];
 static uint64_t file_count;
 static char root[PLAT_PATH_MAX * 3];
-static char mount_name[32];
+static char mount_names[MAX_ROMFS_MOUNTS][32];
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static struct { PlatFile *f; uint64_t size; int used; } open_files[MAX_OPEN];
 static int initialized;
@@ -69,22 +70,85 @@ void fs_init(void) {
 }
 
 uint32_t romfs_mount(const char *name) {
-    if (!name || !*name || strlen(name) >= sizeof mount_name) return FS_R_INVALID;
+    if (!name || !*name || strlen(name) >= 32 || strchr(name, ':') || strchr(name, '/')) return FS_R_INVALID;
     fs_init();
     plat_mutex_lock(&lock);
-    if (*mount_name && strcmp(mount_name, name)) {
-        plat_mutex_unlock(&lock);
-        rt_fatal("romfs: MountRom(\"%s\") after MountRom(\"%s\"): one RomFS mount is supported", name, mount_name);
+    int free_slot = -1;
+    for (int i = 0; i < MAX_ROMFS_MOUNTS; i++) {
+        if (!mount_names[i][0]) {
+            if (free_slot < 0) free_slot = i;
+            continue;
+        }
+        if (!strcmp(mount_names[i], name)) {
+            plat_mutex_unlock(&lock);
+            return 0;
+        }
     }
-    snprintf(mount_name, sizeof mount_name, "%s", name);
+    if (free_slot < 0) {
+        plat_mutex_unlock(&lock);
+        rt_fatal("romfs: more than %d RomFS mounts", MAX_ROMFS_MOUNTS);
+    }
+    snprintf(mount_names[free_slot], sizeof mount_names[free_slot], "%s", name);
     plat_mutex_unlock(&lock);
     rt_log("romfs: mounted as %s:", name);
     return 0;
 }
 
+int romfs_unmount(const char *name) {
+    if (!name || !*name) return 0;
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < MAX_ROMFS_MOUNTS; i++) {
+        if (mount_names[i][0] && !strcmp(mount_names[i], name)) {
+            mount_names[i][0] = '\0';
+            plat_mutex_unlock(&lock);
+            rt_log("romfs: unmounted %s:", name);
+            return 1;
+        }
+    }
+    plat_mutex_unlock(&lock);
+    return 0;
+}
+
+static const char *romfs_relative_any(const char *path, int *owned_out) {
+    if (owned_out) *owned_out = 0;
+    if (!path) return NULL;
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < MAX_ROMFS_MOUNTS; i++) {
+        if (!mount_names[i][0]) continue;
+        size_t n = strlen(mount_names[i]);
+        if (!strncmp(path, mount_names[i], n) && path[n] == ':') {
+            if (owned_out) *owned_out = 1;
+            const char *rel = romfs_path_relative(mount_names[i], path);
+            plat_mutex_unlock(&lock);
+            return rel;
+        }
+    }
+    plat_mutex_unlock(&lock);
+    return NULL;
+}
+
 int romfs_owns(const char *path) {
-    size_t n = strlen(mount_name);
-    return n && path && !strncmp(path, mount_name, n) && path[n] == ':';
+    int owned = 0;
+    romfs_relative_any(path, &owned);
+    return owned;
+}
+
+uint32_t romfs_host_path(const char *path, char *out, size_t cap) {
+    if (!path || !out || !cap) return FS_R_INVALID_ARGUMENT;
+    int owned = 0;
+    const char *rel = romfs_relative_any(path, &owned);
+    if (!owned) return FS_R_PATH_NOT_FOUND;
+    if (!rel) {
+        const char *colon = strchr(path, ':');
+        if (!colon) return FS_R_PATH_NOT_FOUND;
+        const char *p = colon + 1;
+        while (*p == '/') p++;
+        if (*p != '\0') return FS_R_PATH_NOT_FOUND;
+        int n = snprintf(out, cap, "%s", root);
+        return (n < 0 || (size_t)n >= cap) ? FS_R_INVALID_PATH : 0;
+    }
+    int n = snprintf(out, cap, "%s/%s", root, rel);
+    return (n < 0 || (size_t)n >= cap) ? FS_R_INVALID_PATH : 0;
 }
 
 int romfs_handle(uint64_t h) { return h >= ROMFS_HANDLE_BASE && h < ROMFS_HANDLE_BASE + MAX_OPEN; }
@@ -94,7 +158,7 @@ static void host_path(char *out, size_t n, const char *relative) { snprintf(out,
 uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
     fs_trace("open", path);
     if (mode != FS_OPEN_READ) return FS_R_UNSUPPORTED_OPEN;
-    const char *relative = romfs_path_relative(mount_name, path);
+    const char *relative = romfs_relative_any(path, NULL);
     if (!relative) return FS_R_PATH_NOT_FOUND;
     char full[sizeof root + 512];
     host_path(full, sizeof full, relative);
@@ -168,10 +232,16 @@ void romfs_close(uint64_t h) {
 }
 
 uint32_t romfs_entry_type(int *out, const char *path) {
-    const char *relative = romfs_path_relative(mount_name, path);
-    if (!relative && romfs_owns(path)) {   // the root itself: "rom:/" or "rom:"
-        if (out) *out = FS_ENTRY_DIRECTORY;
-        return 0;
+    int owned = 0;
+    const char *relative = romfs_relative_any(path, &owned);
+    if (!relative && owned) {
+        const char *colon = strchr(path, ':');
+        const char *p = colon ? colon + 1 : "";
+        while (*p == '/') p++;
+        if (*p == '\0') {   // the root itself: "<mount>:/" or "<mount>:"
+            if (out) *out = FS_ENTRY_DIRECTORY;
+            return 0;
+        }
     }
     if (!relative) return FS_R_PATH_NOT_FOUND;
     char full[sizeof root + 512];

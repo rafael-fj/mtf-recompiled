@@ -38,6 +38,8 @@ int input_pad_layout(void);
 int input_pad_info(InputPadInfo *out);
 // The controller as the menu reads it (gamepad and keyboard, no script): 1 when a gamepad is connected.
 int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly);
+// Same as input_pad_read without the keyboard-to-pad merge (used while typing into text inputs).
+int input_pad_read_physical(uint64_t *buttons, int32_t *lx, int32_t *ly);
 // The shake key (Space) is held: ov_hid.c adds the side-to-side swing the six-axis sensor reports for it.
 int input_shake_held(void);
 // Rumble on the gamepad: low (heavy) and high (light) motor 0..1 for ms milliseconds. 1 if a gamepad took it.

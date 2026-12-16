@@ -6,7 +6,7 @@ get_filename_component(MTF_PROJECT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLU
 if(DEFINED ENV{MTF_LLVM_MINGW_ROOT})
     file(TO_CMAKE_PATH "$ENV{MTF_LLVM_MINGW_ROOT}" MTF_LLVM_MINGW_ROOT)
 else()
-    set(MTF_LLVM_MINGW_ROOT "${MTF_PROJECT_ROOT}/build/toolchain/llvm-mingw-20261104-ucrt-x86_64")
+    set(MTF_LLVM_MINGW_ROOT "${MTF_PROJECT_ROOT}/toolchain/llvm-mingw-20261104-ucrt-x86_64")
 endif()
 
 set(CMAKE_C_COMPILER "${MTF_LLVM_MINGW_ROOT}/bin/clang.exe")

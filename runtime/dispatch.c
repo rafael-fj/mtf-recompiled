@@ -40,6 +40,13 @@ static uint64_t g_table_bytes, g_functions;
 static struct { uint64_t addr; GuestFn fn; } g_host[HOST_CAP];
 static uint64_t g_nhost;
 
+// Plugin address overrides (rt_dispatch_override): indirect calls to a guest function start leave D.slot[k] == 0 so
+// rt_dispatch falls through to dispatch_slow -> host_lookup (which holds a full 64-bit GuestFn pointer).
+typedef struct { uint64_t addr; GuestFn fn, original; } AddrOverride;
+static AddrOverride *g_ovr;
+static int g_novr, g_cap_ovr;
+static PlatMutex g_ovr_lock = PLAT_MUTEX_INIT;
+
 void rt_fatal(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -75,10 +82,162 @@ static uint64_t host_hash(uint64_t addr) { return (addr >> 2) * 0x9E3779B97F4A7C
 
 static GuestFn host_lookup(uint64_t addr) {
     for (uint64_t h = host_hash(addr), n = 0; n < HOST_CAP; h = (h + 1) & (HOST_CAP - 1), n++) {
-        if (g_host[h].addr == addr) return g_host[h].fn;
-        if (!g_host[h].addr) return NULL;
+        uint64_t a = __atomic_load_n(&g_host[h].addr, __ATOMIC_ACQUIRE);
+        if (a == addr) return __atomic_load_n(&g_host[h].fn, __ATOMIC_ACQUIRE);
+        if (!a) return NULL;
     }
     return NULL;
+}
+
+// Binary search for a lifted function start across rt_linked_modules (works before rt_dispatch_init).
+static int is_linked_fn_start(uint64_t addr) {
+    RtModule mods[MAX_MODULES];
+    int n = rt_linked_modules(mods, MAX_MODULES);
+    for (int i = 0; i < n; i++) {
+        const RtModule *m = &mods[i];
+        if (addr < m->base || addr - m->base >= m->size || !m->count) continue;
+        uint64_t lo = 0, hi = m->count;
+        while (lo < hi) {
+            uint64_t mid = lo + (hi - lo) / 2;
+            if (m->addrs[mid] < addr) lo = mid + 1;
+            else if (m->addrs[mid] > addr) hi = mid;
+            else return 1;
+        }
+    }
+    return 0;
+}
+
+static void host_put_override(uint64_t addr, GuestFn fn) {
+    uint64_t h = host_hash(addr);
+    for (uint64_t n = 0; n < HOST_CAP; h = (h + 1) & (HOST_CAP - 1), n++) {
+        uint64_t cur = __atomic_load_n(&g_host[h].addr, __ATOMIC_ACQUIRE);
+        if (!cur) {
+            if (g_nhost >= HOST_CAP / 2) rt_fatal("dispatch: more than %d host functions", HOST_CAP / 2);
+            __atomic_store_n(&g_host[h].fn, fn, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_host[h].addr, addr, __ATOMIC_RELEASE);
+            g_nhost++;
+            return;
+        }
+        if (cur == addr) {
+            __atomic_store_n(&g_host[h].fn, fn, __ATOMIC_RELEASE);
+            return;
+        }
+    }
+    rt_fatal("dispatch: host table full");
+}
+
+int rt_dispatch_override(uint64_t addr, GuestFn fn) {
+    if (!addr || (addr & 3) || !fn) return 0;
+    plat_mutex_lock(&g_ovr_lock);
+    if (!g_ready) {
+        if (!is_linked_fn_start(addr)) {
+            plat_mutex_unlock(&g_ovr_lock);
+            return 0;
+        }
+        for (int i = 0; i < g_novr; i++) {
+            if (g_ovr[i].addr == addr) {
+                g_ovr[i].fn = fn;
+                plat_mutex_unlock(&g_ovr_lock);
+                return 1;
+            }
+        }
+        if (g_novr == g_cap_ovr) {
+            g_cap_ovr = g_cap_ovr ? g_cap_ovr * 2 : 32;
+            AddrOverride *more = realloc(g_ovr, (size_t)g_cap_ovr * sizeof *more);
+            if (!more) rt_fatal("rt_dispatch_override: out of memory");
+            g_ovr = more;
+        }
+        g_ovr[g_novr++] = (AddrOverride){addr, fn, NULL};
+        plat_mutex_unlock(&g_ovr_lock);
+        return 1;
+    }
+
+    // Post-seal override (e.g. from on_module_loaded when a dynamic NRO maps before its DT_INIT).
+    uint64_t k = (addr - D.lo) >> 2;
+    if (addr < D.lo || k >= D.slots) {
+        plat_mutex_unlock(&g_ovr_lock);
+        return 0;
+    }
+    for (int i = 0; i < g_novr; i++) {
+        if (g_ovr[i].addr == addr) {
+            g_ovr[i].fn = fn;
+            host_put_override(addr, fn);
+            plat_mutex_unlock(&g_ovr_lock);
+            return 1;
+        }
+    }
+    uint32_t off = D.slot[k];
+    if (!off) {
+        plat_mutex_unlock(&g_ovr_lock);
+        return 0;
+    }
+    GuestFn orig = (GuestFn)(D.anchor + off);
+    if (g_novr == g_cap_ovr) {
+        g_cap_ovr = g_cap_ovr ? g_cap_ovr * 2 : 32;
+        AddrOverride *more = realloc(g_ovr, (size_t)g_cap_ovr * sizeof *more);
+        if (!more) rt_fatal("rt_dispatch_override: out of memory");
+        g_ovr = more;
+    }
+    g_ovr[g_novr++] = (AddrOverride){addr, fn, orig};
+    host_put_override(addr, fn);
+    uint64_t slot_va = (uint64_t)(uintptr_t)&D.slot[k];
+    uint64_t page = slot_va & ~0xFFFull;
+    if (!plat_mem_protect(page, 0x1000, PLAT_PROT_RW)) rt_fatal("dispatch: cannot open slot page for override");
+    __atomic_store_n((uint32_t *)(uintptr_t)slot_va, 0u, __ATOMIC_RELEASE);
+    plat_mem_protect(page, 0x1000, PLAT_PROT_READ);
+    plat_mutex_unlock(&g_ovr_lock);
+    return 1;
+}
+
+GuestFn rt_dispatch_original(uint64_t addr) {
+    plat_mutex_lock(&g_ovr_lock);
+    GuestFn orig = NULL;
+    for (int i = 0; i < g_novr; i++) {
+        if (g_ovr[i].addr == addr) {
+            orig = g_ovr[i].original;
+            break;
+        }
+    }
+    plat_mutex_unlock(&g_ovr_lock);
+    return orig;
+}
+
+int rt_dispatch_ovr_mark(void) { return g_novr; }
+
+void rt_dispatch_ovr_rollback(int mark) {
+    if (g_ready || mark < 0 || mark > g_novr) return;
+    g_novr = mark;
+}
+
+int rt_dispatch_each_fn(const char *module, void (*cb)(const char *mod, uint64_t addr, int hooked, void *user),
+                        void *user) {
+    if (!cb) return 0;
+    RtModule mods[MAX_MODULES];
+    int n = g_ready ? g_nmods : rt_linked_modules(mods, MAX_MODULES);
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+        const RtModule *m = g_ready ? g_mods[i] : &mods[i];
+        if (module && strcmp(m->name, module)) continue;
+        for (uint64_t k = 0; k < m->count; k++) {
+            cb(m->name, m->addrs[k], 0, user);
+            total++;
+        }
+    }
+    return total;
+}
+
+static void apply_overrides(uint32_t *slot, uint64_t lo, uint64_t slots, uintptr_t anchor) {
+    for (int i = 0; i < g_novr; i++) {
+        AddrOverride *o = &g_ovr[i];
+        uint64_t k = (o->addr - lo) >> 2;
+        if (o->addr < lo || k >= slots || !slot[k]) {
+            rt_log("dispatch: skipping plugin override at %#llx (not a function start)", (unsigned long long)o->addr);
+            continue;
+        }
+        o->original = (GuestFn)(anchor + slot[k]);
+        slot[k] = 0;
+        host_put_override(o->addr, o->fn);
+    }
 }
 
 void rt_register_host(uint64_t addr, GuestFn fn) {
@@ -161,6 +320,7 @@ void rt_dispatch_init(const RtModule *mods, int count) {
             slot[(m->addrs[k] - lo) >> 2] = (uint32_t)((uintptr_t)m->fns[k] - anchor);
         g_functions += m->count;
     }
+    apply_overrides(slot, lo, slots, anchor);
     table_seal(slot, bytes);
 
     g_table_bytes = bytes;

@@ -1,6 +1,6 @@
 // The SDL3 back end of the window (gfx_wsys.h), for hosts without Win32: the window on a thread of its own that also
-// runs SDL's event loop, F11 fullscreen (borderless, the desktop's mode), the settings TOTK_WINDOW_SIZE and
-// TOTK_FULLSCREEN, the display's refresh rate, focus, the Vulkan surface. The swapchain and the present are
+// runs SDL's event loop, F11 fullscreen (borderless, the desktop's mode), the settings MTF_WINDOW_SIZE and
+// MTF_FULLSCREEN, the display's refresh rate, focus, the Vulkan surface. The swapchain and the present are
 // vk_present.c's. Keyboard and mouse events go to input_sdl.c and to the menu (ui/menu_sdl.cpp).
 //
 // SDL wants its video calls on the thread that initialised video, so this thread does them all: the others hand it
@@ -8,7 +8,7 @@
 // exists: the Vulkan instance asks for SDL's surface extensions first (gfx_window_vk_extensions), the window comes with
 // gfx_window_start (wsys_open).
 //
-// TOTK_WINDOW_SIZE is in pixels. On a display that scales windows (Wayland, HiDPI) the window asks for its pixels in
+// MTF_WINDOW_SIZE is in pixels. On a display that scales windows (Wayland, HiDPI) the window asks for its pixels in
 // the display's units (SDL_GetWindowDisplayScale), and SDL reports mouse positions in those units: input_sdl.c and the
 // menu scale them back (gfx_window_sdl_density).
 #include <stdio.h>
@@ -66,13 +66,14 @@ static void post(int ev) {
 double gfx_window_sdl_density(void) { return __atomic_load_n(&g_density_milli, __ATOMIC_RELAXED) / 1000.0; }
 
 SDL_Window *gfx_window_sdl(void) { return g_win; }
+int gfx_window_sdl_active(void) { return __atomic_load_n(&g_video_ok, __ATOMIC_ACQUIRE); }
 
 // ---- settings: size and fullscreen
 static char g_applied_size[32];
 static int g_applied_mode;
 
 static void note_applied(void) {
-    snprintf(g_applied_size, sizeof g_applied_size, "%s", cfg_value("TOTK_WINDOW_SIZE"));
+    snprintf(g_applied_size, sizeof g_applied_size, "%s", cfg_value("MTF_WINDOW_SIZE"));
     g_applied_mode = gfx_cfg_window_mode();
 }
 
@@ -125,7 +126,7 @@ static void set_mode(int mode) {
 // Window thread: the window takes the size and mode of the settings when they changed. A window resized by hand keeps
 // its size when another setting changes.
 static void apply_settings(void) {
-    int size_changed = strcmp(cfg_value("TOTK_WINDOW_SIZE"), g_applied_size) != 0, mode = gfx_cfg_window_mode();
+    int size_changed = strcmp(cfg_value("MTF_WINDOW_SIZE"), g_applied_size) != 0, mode = gfx_cfg_window_mode();
     int mode_changed = mode != g_applied_mode;
     note_applied();
     if (size_changed) {
@@ -178,8 +179,8 @@ static void toggle_window_mode(void) {
     int cur = is_fullscreen() ? (g_applied_mode ? g_applied_mode : 1) : 0, mode = cur ? 0 : last_fs;
     set_mode(mode);
     // the menu shows these; the next start keeps them
-    cfg_set("TOTK_WINDOW_MODE", mode == 2 ? "fullscreen" : mode == 1 ? "borderless" : "windowed");
-    cfg_set("TOTK_FULLSCREEN", mode ? "1" : "0");
+    cfg_set("MTF_WINDOW_MODE", mode == 2 ? "fullscreen" : mode == 1 ? "borderless" : "windowed");
+    cfg_set("MTF_FULLSCREEN", mode ? "1" : "0");
     cfg_save();
     note_applied();
 }
@@ -236,20 +237,21 @@ static void handle(const SDL_Event *e) {
 // SDL video, on the thread that also runs the event loop below. Sets g_video_ready either way.
 static void video_init(void) {
     g_window_tid = plat_thread_id();
-    SDL_SetHint(SDL_HINT_APP_ID, "totk-recomp");   // Wayland's app id: the desktop file and the taskbar match it
+    SDL_SetHint(SDL_HINT_APP_ID, "mtf-recomp");   // Wayland's app id: the desktop file and the taskbar match it
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "0");
-    g_video_ok = SDL_Init(SDL_INIT_VIDEO);
-    if (!g_video_ok) rt_log("gfx: SDL video init failed (%s)", SDL_GetError());
+    int ok = SDL_Init(SDL_INIT_VIDEO);
+    if (!ok) rt_log("gfx: SDL video init failed (%s)", SDL_GetError());
     // SDL's Vulkan queries need its Vulkan loader, which a window would load at creation: the instance and the device
     // are made before the window.
     else if (!SDL_Vulkan_LoadLibrary(NULL)) {
         rt_log("gfx: SDL cannot load Vulkan (%s)", SDL_GetError());
-        g_video_ok = 0;
+        ok = 0;
     } else {
         g_ev_base = SDL_RegisterEvents(EV_COUNT);
         rt_log("gfx: SDL %d.%d.%d, video driver %s", SDL_VERSIONNUM_MAJOR(SDL_GetVersion()),
                SDL_VERSIONNUM_MINOR(SDL_GetVersion()), SDL_VERSIONNUM_MICRO(SDL_GetVersion()), SDL_GetCurrentVideoDriver());
     }
+    __atomic_store_n(&g_video_ok, ok, __ATOMIC_RELEASE);
     plat_event_set(&g_video_ready);
 }
 
@@ -330,7 +332,10 @@ static void open_window(void *arg) {
     (void)arg;
     int w, h;
     gfx_cfg_window_size(&w, &h);
-    g_win = SDL_CreateWindow("DKB Recomp", w, h, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    char title[64];
+    if (cfg_instance() > 1) snprintf(title, sizeof title, "MTF Recomp [#%d]", cfg_instance());
+    else snprintf(title, sizeof title, "MTF Recomp");
+    g_win = SDL_CreateWindow(title, w, h, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!g_win) {
         rt_log("gfx: SDL_CreateWindow failed (%s)", SDL_GetError());
         return;
@@ -339,7 +344,7 @@ static void open_window(void *arg) {
     density_update();
     note_applied();
     refresh_rate_update();
-    if (cfg_get("TOTK_BACKGROUND_WINDOW")) rt_log("gfx: TOTK_BACKGROUND_WINDOW has no effect with SDL windows");
+    if (cfg_get("MTF_BACKGROUND_WINDOW")) rt_log("gfx: MTF_BACKGROUND_WINDOW has no effect with SDL windows");
     if (gfx_cfg_fullscreen()) set_mode(gfx_cfg_window_mode());
     SDL_SyncWindow(g_win);
     open_ok = 1;

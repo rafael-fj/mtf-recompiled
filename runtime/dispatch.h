@@ -29,6 +29,16 @@ int rt_linked_modules(RtModule *out, int max);
 // rt_dispatch_init; the registry is fixed afterwards.
 void rt_register_host(uint64_t addr, GuestFn fn);
 
+// Plugin address override: indirect calls to lifted function start `addr` invoke `fn` instead (via the 64-bit host
+// table, working across arbitrary DLL load distances). Allowed before rt_dispatch_init or from on_module_loaded.
+// Returns 1 on success, 0 if `addr` is not a lifted function start.
+int rt_dispatch_override(uint64_t addr, GuestFn fn);
+GuestFn rt_dispatch_original(uint64_t addr);
+int rt_dispatch_ovr_mark(void);
+void rt_dispatch_ovr_rollback(int mark);
+int rt_dispatch_each_fn(const char *module, void (*cb)(const char *mod, uint64_t addr, int hooked, void *user),
+                        void *user);
+
 // Build the table from the modules (kept by pointer; they must outlive the process). Call it once, before any guest
 // thread starts: thread creation publishes the table to the threads. Fatal on a malformed table:
 // unsorted or duplicate starts, a start outside its module, overlapping modules, host code spread over 4 GiB.

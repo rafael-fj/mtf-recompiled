@@ -119,10 +119,12 @@ static int instance_ext_present(const char *name) {
 static void mesa_cache_beside_exe(void) {
     char dir[PLAT_PATH_MAX * 2];
     if (plat_getenv("MESA_SHADER_CACHE_DIR", dir, sizeof dir)) return;
-    int len = plat_exe_path(dir, sizeof dir - 16);
+    int len = plat_exe_path(dir, sizeof dir - 32);
     char *cut = len ? plat_last_sep(dir) : NULL;
     if (!cut) return;
-    strcpy(cut + 1, "mesa-cache");
+    int inst = cfg_instance();
+    if (inst > 1) snprintf(cut + 1, sizeof dir - (size_t)(cut + 1 - dir), "mesa-cache-%d", inst);
+    else strcpy(cut + 1, "mesa-cache");
     plat_setenv("MESA_SHADER_CACHE_DIR", dir);
 }
 

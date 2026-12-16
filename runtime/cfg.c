@@ -20,6 +20,16 @@
 typedef struct { char *key, *value; } CfgEntry;   // key upper-case, without the prefix
 static CfgEntry entries[CFG_MAX_KEYS];
 static int n_entries, loaded;
+static int g_instance;   // 0 = unset (read MTF_INSTANCE, else 1); >= 1 = fixed by --instance N
+
+void cfg_set_instance(int n) { g_instance = n > 1 ? n : 1; }
+
+int cfg_instance(void) {
+    if (g_instance >= 1) return g_instance;
+    const char *e = getenv("MTF_INSTANCE");
+    int n = e && *e ? atoi(e) : 1;
+    return n > 1 ? n : 1;
+}
 
 // Defaults the runtime relies on when a key is unset. A key that is not here has no default (cfg_get returns NULL).
 static const struct { const char *key, *def; } defaults[] = {
@@ -125,6 +135,7 @@ static const struct { const char *key, *def; } defaults[] = {
     {"CHEAT_UNLOCK_COURTS", "0"},   // cheats.c: unlock all courts in memory
     {"CHEAT_UNLOCK_MODES", "0"},    // cheats.c: unlock all tournament cups and modes
     {"SAVE_PROFILE", "default"},    // fs_host.c: active save profile ("default" or name under saves/)
+    {"MODS", ""},                   // plugin.c: comma-separated enabled mod names (mods/<mod>/plugin/*.dll|so)
 };
 
 // The settings the menu shows (ui/menu.cpp), in its order: what each accepts and whether it applies at once. A NULL
@@ -276,14 +287,24 @@ static void parse(char *text) {
 
 static const char *file_value(const char *bare);
 
+// Path to the settings file: MTF_CONFIG if set, else mtf.ini (instance 1) or mtf-<N>.ini beside the executable.
+static int ini_path(char *out, size_t cap) {
+    const char *custom = getenv("MTF_CONFIG");
+    if (custom && *custom) return snprintf(out, cap, "%s", custom) < (int)cap;
+    int n = plat_exe_path(out, cap);
+    char *cut = n && n < (int)cap ? plat_last_sep(out) : NULL;
+    if (!cut) return 0;
+    int inst = cfg_instance();
+    size_t left = cap - (size_t)(cut + 1 - out);
+    int w = inst > 1 ? snprintf(cut + 1, left, "mtf-%d.ini", inst) : snprintf(cut + 1, left, "mtf.ini");
+    return w > 0 && (size_t)w < left;
+}
+
 void cfg_init(void) {
     if (loaded) return;
     loaded = 1;
     char path[PLAT_PATH_MAX * 3];
-    int n = plat_exe_path(path, sizeof path);
-    char *cut = n ? plat_last_sep(path) : NULL;
-    if (!cut) return;
-    strcpy(cut + 1, "mtf.ini");
+    if (!ini_path(path, sizeof path)) return;
     uint64_t size = 0;
     char *text = (char *)plat_file_read(path, &size);
     if (!text) return;
@@ -319,6 +340,11 @@ static const char *file_value(const char *bare) {
 const char *cfg_get(const char *name) {
     const char *env = getenv(name);
     if (env && *env) return env;
+    if (!strcmp(name, "MTF_INSTANCE") && g_instance >= 1) {
+        static char inst_buf[16];
+        snprintf(inst_buf, sizeof inst_buf, "%d", g_instance);
+        return inst_buf;
+    }
     if (strncmp(name, PREFIX, PREFIX_LEN)) return NULL;
     return file_value(name + PREFIX_LEN);
 }
@@ -401,21 +427,30 @@ int cfg_save(void) {
 }
 
 static int save_to_ini(void) {
-    char path[PLAT_PATH_MAX * 3], tmp[PLAT_PATH_MAX * 3 + 8];
-    int n = plat_exe_path(path, sizeof path);
-    char *cut = n ? plat_last_sep(path) : NULL;
-    if (!cut) return 0;
-    strcpy(cut + 1, "mtf.ini");
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE *f = fopen(tmp, "w");
-    if (!f) return 0;
-    fprintf(f, "# MTF Recomp settings, written by the in-game menu (Minus+Plus, F1 or Esc).\n"
-               "# KEY = value; the MTF_KEY environment variable wins over a line here.\n");
-    int ok = 1;
+    char path[PLAT_PATH_MAX * 3];
+    if (!ini_path(path, sizeof path)) return 0;
+    static const char hdr[] =
+        "# MTF Recomp settings, written by the in-game menu (Minus+Plus, F1 or Esc).\n"
+        "# KEY = value; the MTF_KEY environment variable wins over a line here.\n";
+    size_t cap = sizeof hdr + 256;
     for (int i = 0; i < n_entries; i++)
-        if (entries[i].value && fprintf(f, "%s = %s\n", entries[i].key, entries[i].value) < 0) ok = 0;
-    if (fclose(f) || !ok) return remove(tmp), 0;
-    if (!plat_file_replace(tmp, path)) return remove(tmp), 0;   // one step: a crash leaves the old file or the new
+        if (entries[i].value) cap += strlen(entries[i].key) + strlen(entries[i].value) + 8;
+    char *buf = malloc(cap);
+    if (!buf) return 0;
+    size_t len = sizeof hdr - 1;
+    memcpy(buf, hdr, len);
+    for (int i = 0; i < n_entries; i++) {
+        if (!entries[i].value) continue;
+        int w = snprintf(buf + len, cap - len, "%s = %s\n", entries[i].key, entries[i].value);
+        if (w < 0 || (size_t)w >= cap - len) {
+            free(buf);
+            return 0;
+        }
+        len += (size_t)w;
+    }
+    int ok = plat_file_write_atomic(path, buf, len);
+    free(buf);
+    if (!ok) return 0;
     rt_log("cfg: settings saved to %s", path);
     return 1;
 }

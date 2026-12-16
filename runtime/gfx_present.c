@@ -22,6 +22,7 @@
 #include "input.h"
 #include "nvn_api.h"
 #include "platform/platform.h"
+#include "plugin/plugin.h"
 #include "stream_host.h"
 #include "cheats.h"
 #include "achievements.h"
@@ -96,6 +97,7 @@ uint64_t gfx_background_period_ns(void) {
 // What every way out of the process saves first (plat_exit runs no atexit handlers): a save Commit still running, the
 // pipeline cache, the play time and the profile. The window's close and the game's own ExitProcess (svc.c) call it.
 void rt_exit_saves(void) {
+    plugins_exit();
     fs_save_flush();
     vk_pipeline_save();
     playtime_save();

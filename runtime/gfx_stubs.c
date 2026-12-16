@@ -60,8 +60,13 @@ uint64_t frame_step_cap_ns(void) {
     return t > 0 ? 1000000000ull / (uint64_t)t : 0;
 }
 
+static volatile uint64_t g_game_ticks;
+
+uint64_t frame_step_ticks(void) { return __atomic_load_n(&g_game_ticks, __ATOMIC_RELAXED); }
+
 void frame_step_present(uint64_t display_ns, int interval) {
-    (void)display_ns, (void)interval;
+    (void)display_ns;
+    __atomic_fetch_add(&g_game_ticks, interval > 0 ? (uint64_t)interval : 1ull, __ATOMIC_RELAXED);
     extern uint8_t rt_patch_on[];
     rt_patch_on[0] = (uint8_t)cfg_bool("MTF_DYNAMIC_FPS");
     int t = fps_limit_target();

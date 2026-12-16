@@ -306,6 +306,7 @@ static void watchdog_main(void *arg) {
                        (unsigned long long)gpu, dc);
                 if (gpu < is) vk_draw_crumbs_report_fence(gpu + 1);
                 vk_draw_crumbs_report();
+                kern_dump_threads();
                 plat_mutex_lock(&st_lock);
             }
         } else {

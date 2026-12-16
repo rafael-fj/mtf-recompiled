@@ -68,6 +68,89 @@ def run(cmd: list[str], env: dict[str, str], desc: str) -> None:
 def has_c(folder: Path) -> bool:
     return folder.is_dir() and next(folder.rglob("*.c"), None) is not None
 
+def cmake_configure_and_build(
+    cmake: Path,
+    env: dict[str, str],
+    dirs: list[Path],
+    glue_dir: Path,
+    cmake_dir: Path,
+    bin_dir: Path,
+    jobs: int,
+    cpu_level: str,
+    prefix: str = "",
+) -> None:
+    if not (cmake_dir / "build.ninja").is_file():
+        toolchain = ROOT / "tools" / "cmake" / "llvm-mingw.cmake"
+        run([
+            str(cmake),
+            "-S", str(ROOT),
+            "-B", str(cmake_dir),
+            "-G", "Ninja",
+            f"-DCMAKE_TOOLCHAIN_FILE={toolchain.as_posix()}",
+            f"-DCMAKE_CXX_COMPILER={(LLVM_ROOT / 'bin' / 'clang++.exe').as_posix()}",
+            "-DCMAKE_CXX_COMPILER_TARGET=x86_64-w64-windows-gnu",
+            "-DCMAKE_BUILD_TYPE=Release",
+            f"-DCMAKE_MAKE_PROGRAM={NINJA.as_posix()}",
+            f"-DMTF_GENERATED_DIRS={';'.join(d.as_posix() for d in dirs)}",
+            f"-DMTF_GLUE_DIR={glue_dir.as_posix()}",
+            f"-DMTF_OUTPUT_DIR={bin_dir.as_posix()}",
+            f"-DMTF_DEPS_DIR={DEPS_DIR.as_posix()}",
+            f"-DMTF_CPU_LEVEL={cpu_level}",
+        ], env, f"{prefix}CMake configure")
+
+    run([
+        str(cmake), "--build", str(cmake_dir), "--parallel", str(jobs)
+    ], env, f"{prefix}CMake build (Ninja)")
+
+def capture_nro(
+    cmake: Path,
+    env: dict[str, str],
+    exefs: Path,
+    romfs: Path,
+    gen_dir: Path,
+    fork_dir: Path,
+    profile_dir: Path,
+    jobs: int,
+    cpu_level: str,
+) -> None:
+    stage1_dirs = [gen_dir / "main-full", gen_dir / "sdk-full"]
+    stage1_glue = gen_dir / "glue-stage1"
+    stage1_cmake = fork_dir / "stage1" / "cmake"
+    stage1_bin = fork_dir / "stage1" / "bin"
+    stage1_bin.mkdir(parents=True, exist_ok=True)
+    NRO_DEFAULT.parent.mkdir(parents=True, exist_ok=True)
+
+    if not (stage1_glue / "modules.c").is_file() or not (stage1_glue / "layout.h").is_file():
+        run([
+            sys.executable, str(ROOT / "recomp" / "glue.py"),
+            "--generated", *(str(d) for d in stage1_dirs),
+            "--exefs", str(exefs),
+            "--romfs", str(romfs),
+            "--user", str(profile_dir),
+            "--out", str(stage1_glue),
+        ], env, "Stage-1: Generate glue (main + sdk)")
+
+    cmake_configure_and_build(
+        cmake, env, stage1_dirs, stage1_glue, stage1_cmake, stage1_bin, jobs, cpu_level, prefix="Stage-1: "
+    )
+
+    if NRO_DEFAULT.exists():
+        NRO_DEFAULT.unlink()
+
+    cap_env = dict(env)
+    cap_env["MTF_GPU"] = "null"
+    cap_env["MTF_NRO_CAPTURE"] = str(NRO_DEFAULT)
+    stage1_exe = stage1_bin / "mtf-recomp.exe"
+    run([
+        str(stage1_exe),
+        "--capture-nro",
+        "--exefs", str(exefs),
+        "--romfs", str(romfs),
+        "--profile", str(profile_dir),
+    ], cap_env, "Stage-1: Capture NRO")
+
+    if not NRO_DEFAULT.is_file() or NRO_DEFAULT.stat().st_size == 0:
+        sys.exit(f"Stage-1 capture finished, but {NRO_DEFAULT} is missing or empty")
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -116,11 +199,11 @@ def main() -> int:
                 "--jobs", str(args.jobs),
             ], env, f"Lift {mod}")
 
-    # 2. Lift nro
+    # 2. Capture (if missing/empty) & Lift nro
     nro_out = gen_dir / "nro-full"
     if args.relift or not has_c(nro_out):
-        if not NRO_DEFAULT.is_file():
-            sys.exit(f"Missing captured NRO at {NRO_DEFAULT}")
+        if not NRO_DEFAULT.is_file() or NRO_DEFAULT.stat().st_size == 0:
+            capture_nro(cmake, env, exefs, romfs, gen_dir, fork_dir, profile_dir, args.jobs, args.cpu_level)
         run([
             sys.executable, str(ROOT / "recomp" / "nro_lift.py"),
             "--exefs", str(exefs),
@@ -141,31 +224,9 @@ def main() -> int:
             "--out", str(glue_dir),
         ], env, "Generate glue (modules.c, layout.h)")
 
-    # 4. CMake configure
-    if not (cmake_dir / "build.ninja").is_file():
-        toolchain = ROOT / "tools" / "cmake" / "llvm-mingw.cmake"
-        run([
-            str(cmake),
-            "-S", str(ROOT),
-            "-B", str(cmake_dir),
-            "-G", "Ninja",
-            f"-DCMAKE_TOOLCHAIN_FILE={toolchain.as_posix()}",
-            f"-DCMAKE_CXX_COMPILER={(LLVM_ROOT / 'bin' / 'clang++.exe').as_posix()}",
-            "-DCMAKE_CXX_COMPILER_TARGET=x86_64-w64-windows-gnu",
-            "-DCMAKE_BUILD_TYPE=Release",
-            f"-DCMAKE_MAKE_PROGRAM={NINJA.as_posix()}",
-            f"-DMTF_GENERATED_DIRS={';'.join(d.as_posix() for d in dirs)}",
-            f"-DMTF_GLUE_DIR={glue_dir.as_posix()}",
-            f"-DMTF_OUTPUT_DIR={bin_dir.as_posix()}",
-            f"-DMTF_DEPS_DIR={DEPS_DIR.as_posix()}",
-            f"-DMTF_CPU_LEVEL={args.cpu_level}",
-        ], env, "CMake configure")
-
-    # 5. Ninja build
-    run([
-        str(cmake), "--build", str(cmake_dir), "--parallel", str(args.jobs)
-    ], env, "CMake build (Ninja)")
-
+    # 4 & 5. CMake configure + Ninja build
+    cmake_configure_and_build(cmake, env, dirs, glue_dir, cmake_dir, bin_dir, args.jobs, args.cpu_level)
+    
     # 6. Link/sync shaders & DLSS into build/fork/bin if available
     shaders_dst = bin_dir / "shaders"
     shaders_src = REF_DIR / "shaders"
