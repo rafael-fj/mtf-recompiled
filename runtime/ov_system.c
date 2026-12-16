@@ -757,11 +757,15 @@ static void location_name(char out[0x24]) {
 
 static void ov_time_initialize(Cpu *c) {
     plat_once(&source_once, make_source, NULL);
-    plat_xchg32(&time_ready, 1);
+    __atomic_add_fetch(&time_ready, 1, __ATOMIC_ACQ_REL);
     ret_x(c, 0);
 }
-static void ov_time_finalize(Cpu *c) { plat_xchg32(&time_ready, 0); ret_x(c, 0); }
-static void ov_time_ready(Cpu *c) { ret_x(c, (uint64_t)time_ready); }
+static void ov_time_finalize(Cpu *c) {
+    int32_t cur = __atomic_load_n(&time_ready, __ATOMIC_RELAXED);
+    while (cur > 0 && !__atomic_compare_exchange_n(&time_ready, &cur, cur - 1, 1, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {}
+    ret_x(c, 0);
+}
+static void ov_time_ready(Cpu *c) { ret_x(c, (uint64_t)(__atomic_load_n(&time_ready, __ATOMIC_ACQUIRE) > 0)); }
 
 // Result StandardUserSystemClock / StandardNetworkSystemClock::GetCurrentTime(PosixTime *out)
 static void ov_current_time(Cpu *c) {
@@ -774,6 +778,38 @@ static void ov_current_time(Cpu *c) {
 // time_point StandardSteadyClock::now(): the int64 seconds in x0 only. The SDK caller (sdk+0x3d1d88) reads x0;
 // returning the 0x18-byte struct through x8 would write through a stale pointer (time_host.c).
 static void ov_steady_now(Cpu *c) { ret_x(c, (uint64_t)steady_now().value); }
+
+static void write_timespec(void *ptr, uint64_t addr, uint64_t ns) {
+    int64_t *out = (int64_t *)ptr;
+    mem_thaw(addr, 16);
+    out[0] = (int64_t)(ns / 1000000000ull);
+    out[1] = (int64_t)(ns % 1000000000ull);
+}
+
+// int clock_gettime(clockid_t id, struct timespec *out): answered from the host clocks because the time service's
+// shared memory is not mapped (otherwise the SDK's clock_gettime returns EAGAIN and leaves *out uninitialized).
+static void ov_clock_gettime(Cpu *c) {
+    int id = (int)arg_x(c, 0);
+    void *out = arg_p(c, 1);
+    if (!out) { ret_x(c, (uint64_t)-1); return; }
+    uint64_t ns = (id == 0 || id == 5) ? plat_unix_time_ns() : plat_now_ns();
+    write_timespec(out, arg_x(c, 1), ns);
+    ret_x(c, 0);
+}
+
+static void ov_user_clock_timespec(Cpu *c) {
+    void *out = arg_p(c, 0);
+    if (!out) { ret_x(c, TIME_R_INVALID); return; }
+    write_timespec(out, arg_x(c, 0), plat_unix_time_ns());
+    ret_x(c, 0);
+}
+
+static void ov_steady_clock_timespec(Cpu *c) {
+    void *out = arg_p(c, 0);
+    if (!out) { ret_x(c, TIME_R_INVALID); return; }
+    write_timespec(out, arg_x(c, 0), plat_now_ns());
+    ret_x(c, 0);
+}
 
 // Result ToCalendarTime(CalendarTime *out, CalendarAdditionalInfo *info, const PosixTime &t): local time
 static void ov_to_calendar(Cpu *c) {
@@ -1095,6 +1131,9 @@ HOST_OVERRIDE("_ZN2nn4time13ClockSnapshot29CreateWithStandardSystemClockEPS1_", 
 HOST_OVERRIDE("_ZN2nn4time20CalculateSpanBetweenEPNS_8TimeSpanERKNS0_13ClockSnapshotES5_", ov_span_between);
 HOST_OVERRIDE("_ZN2nn4time48CalculateStandardUserSystemClockDifferenceByUserERKNS0_13ClockSnapshotES3_",
               ov_user_difference);
+HOST_OVERRIDE("clock_gettime", ov_clock_gettime);
+HOST_OVERRIDE("_ZN2nn4time41GetStandardUserSystemClockCurrentTimespecEP8timespec", ov_user_clock_timespec);
+HOST_OVERRIDE("_ZN2nn4time37GetStandardSteadyClockCurrentTimespecEP8timespec", ov_steady_clock_timespec);
 
 HOST_OVERRIDE("_ZN2nn2pl22GetSharedFontLoadStateENS0_14SharedFontTypeE", ov_font_state);
 HOST_OVERRIDE("_ZN2nn2pl20GetSharedFontAddressENS0_14SharedFontTypeE", ov_font_address);

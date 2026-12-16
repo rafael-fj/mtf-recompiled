@@ -240,6 +240,7 @@ std::map<std::string, std::vector<Surface>> g_tab_stacks;   // key: owner:tab_id
 std::unique_ptr<Surface> g_drawer;
 std::unique_ptr<Surface> g_popup;
 bool g_popup_standalone = false;
+bool g_inline_ask_open = false;
 OskState g_osk;
 
 struct OpenReq {
@@ -1249,13 +1250,17 @@ void osk_open_for(Surface *surf, const Desc &d) {
 void draw_osk_modal(uint32_t w, uint32_t h, float scale, int *modal_out) {
     if (!g_osk.open) return;
     if (modal_out) *modal_out = 1;
+    if (!ImGui::IsPopupOpen("##mtf_osk")) ImGui::OpenPopup("##mtf_osk");
     ImGui::SetNextWindowPos(ImVec2((float)w * 0.5f, (float)h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     float mw = fminf((float)w * 0.80f, 820.0f * scale);
     ImGui::SetNextWindowSize(ImVec2(mw, 0.0f), ImGuiCond_Always);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.07f, 0.11f, 0.09f, 0.98f));
-    ImGui::Begin("##mtf_osk", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
-    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.07f, 0.11f, 0.09f, 0.98f));
+    if (!ImGui::BeginPopupModal("##mtf_osk", nullptr,
+                                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PopStyleColor();
+        return;
+    }
 
     ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1.0f), "%s",
                        g_osk.label.empty() ? "Enter text" : g_osk.label.c_str());
@@ -1268,7 +1273,7 @@ void draw_osk_modal(uint32_t w, uint32_t h, float scale, int *modal_out) {
     ImGuiInputTextFlags iflags = ImGuiInputTextFlags_EnterReturnsTrue;
     if (g_osk.flags & MTF_INPUT_PASSWORD) iflags |= ImGuiInputTextFlags_Password;
     if (g_osk.flags & MTF_INPUT_DIGITS) iflags |= ImGuiInputTextFlags_CharsDecimal;
-    if (g_osk.focus_input) {
+    if (g_osk.focus_input || ImGui::IsWindowAppearing()) {
         ImGui::SetKeyboardFocusHere();
         g_osk.focus_input = false;
     }
@@ -1359,8 +1364,9 @@ void draw_osk_modal(uint32_t w, uint32_t h, float scale, int *modal_out) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
         g_osk.open = false;
     }
+    if (!g_osk.open) ImGui::CloseCurrentPopup();
 
-    ImGui::End();
+    ImGui::EndPopup();
     ImGui::PopStyleColor();
 }
 
@@ -1558,32 +1564,50 @@ void draw_desc_range(Surface &s, int from, int to, float scale, const Desc **inl
 
         case D_TOGGLE: {
             bool on = d.i_val != 0;
-            float btn_w = 110.0f * scale;
-            float max_x = ImGui::GetWindowContentRegionMax().x;
-            float wrap_x = fmaxf(ImGui::GetCursorPosX() + 120.0f * scale, max_x - btn_w - 16.0f * scale);
+            float row_x = ImGui::GetCursorPosX();
+            float avail_w = ImGui::GetContentRegionAvail().x;
+            float btn_w = fminf(120.0f * scale, fmaxf(84.0f * scale, avail_w * 0.25f));
+            float gap = 12.0f * scale;
+            float label_w = fmaxf(80.0f * scale, avail_w - btn_w - gap);
             ImGui::BeginGroup();
             ImGui::AlignTextToFramePadding();
-            ImGui::PushTextWrapPos(wrap_x);
+            ImGui::PushTextWrapPos(row_x + label_w);
             ImGui::TextUnformatted(d.label.c_str());
             ImGui::PopTextWrapPos();
             ImGui::EndGroup();
             if ((ImGui::IsItemHovered() || ImGui::IsItemFocused()) && !d.desc.empty()) hovered_desc = d.desc;
-            ImGui::SameLine(wrap_x + 12.0f * scale);
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(row_x + avail_w - btn_w);
+            if (on) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.46f, 0.30f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.58f, 0.38f, 1.0f));
+            }
             if (ImGui::Button(on ? menu_text(UI_MENU_ON) : menu_text(UI_MENU_OFF), ImVec2(btn_w, 0))) {
                 s.pending.toggle_id = d.id;
                 s.pending.toggle_val = on ? 0 : 1;
             }
+            if (on) ImGui::PopStyleColor(2);
             if ((ImGui::IsItemHovered() || ImGui::IsItemFocused()) && !d.desc.empty()) hovered_desc = d.desc;
             break;
         }
 
         case D_CHOICE: {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(d.label.c_str());
+            float row_x = ImGui::GetCursorPosX();
+            float avail_w = ImGui::GetContentRegionAvail().x;
             const char *cur = (d.i_val >= 0 && d.i_val < (int)d.items.size()) ? d.items[d.i_val].c_str() : "-";
-            float bw = 220.0f * scale;
-            ImGui::SameLine(fmaxf(ImGui::GetWindowContentRegionMax().x - bw - 68.0f * scale,
-                                  ImGui::GetCursorPosX() + 16.0f * scale));
+            float aw = ImGui::CalcTextSize("<").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            float bw = fminf(220.0f * scale, fmaxf(120.0f * scale, avail_w * 0.38f));
+            float ctrl_w = bw + aw * 2.0f + 8.0f * scale;
+            float label_w = fmaxf(80.0f * scale, avail_w - ctrl_w - 12.0f * scale);
+            ImGui::BeginGroup();
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushTextWrapPos(row_x + label_w);
+            ImGui::TextUnformatted(d.label.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::EndGroup();
+            if ((ImGui::IsItemHovered() || ImGui::IsItemFocused()) && !d.desc.empty()) hovered_desc = d.desc;
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(row_x + avail_w - ctrl_w);
             if (ImGui::Button("<")) {
                 s.pending.choice_id = d.id;
                 s.pending.choice_val = (d.i_val - 1 + (int)d.items.size()) % (int)d.items.size();
@@ -1603,14 +1627,23 @@ void draw_desc_range(Surface &s, int from, int to, float scale, const Desc **inl
         }
 
         case D_RANGE: {
+            float row_x = ImGui::GetCursorPosX();
+            float avail_w = ImGui::GetContentRegionAvail().x;
+            float ctrl_w = fminf(230.0f * scale, fmaxf(130.0f * scale, avail_w * 0.40f));
+            float label_w = fmaxf(80.0f * scale, avail_w - ctrl_w - 12.0f * scale);
+            ImGui::BeginGroup();
             ImGui::AlignTextToFramePadding();
+            ImGui::PushTextWrapPos(row_x + label_w);
             ImGui::TextUnformatted(d.label.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::EndGroup();
+            if ((ImGui::IsItemHovered() || ImGui::IsItemFocused()) && !d.desc.empty()) hovered_desc = d.desc;
             float v = (float)d.d_val;
             char val_str[64];
             snprintf(val_str, sizeof val_str, d.hint.c_str(), d.d_val);
-            ImGui::SameLine(fmaxf(ImGui::GetWindowContentRegionMax().x - 240.0f * scale,
-                                  ImGui::GetCursorPosX() + 16.0f * scale));
-            ImGui::SetNextItemWidth(230.0f * scale);
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(row_x + avail_w - ctrl_w);
+            ImGui::SetNextItemWidth(ctrl_w);
             if (ImGui::SliderFloat("##rng", &v, (float)d.d_lo, (float)d.d_hi, val_str)) {
                 double snapped = d.d_lo + round(((double)v - d.d_lo) / d.d_step) * d.d_step;
                 s.pending.range_id = d.id;
@@ -1621,8 +1654,8 @@ void draw_desc_range(Surface &s, int from, int to, float scale, const Desc **inl
         }
 
         case D_TEXT_ROW: {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(d.label.c_str());
+            float row_x = ImGui::GetCursorPosX();
+            float avail_w = ImGui::GetContentRegionAvail().x;
             std::string shown;
             if (d.text.empty()) {
                 shown = d.hint.empty() ? "(empty)" : d.hint;
@@ -1631,8 +1664,17 @@ void draw_desc_range(Surface &s, int from, int to, float scale, const Desc **inl
             } else {
                 shown = d.text;
             }
-            float bw = fmaxf(260.0f * scale, ImGui::GetContentRegionAvail().x * 0.45f);
-            ImGui::SameLine(fmaxf(ImGui::GetWindowContentRegionMax().x - bw, ImGui::GetCursorPosX() + 16.0f * scale));
+            float bw = fminf(fmaxf(220.0f * scale, avail_w * 0.48f), fmaxf(140.0f * scale, avail_w - 140.0f * scale));
+            float label_w = fmaxf(80.0f * scale, avail_w - bw - 12.0f * scale);
+            ImGui::BeginGroup();
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushTextWrapPos(row_x + label_w);
+            ImGui::TextUnformatted(d.label.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::EndGroup();
+            if ((ImGui::IsItemHovered() || ImGui::IsItemFocused()) && !d.desc.empty()) hovered_desc = d.desc;
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(row_x + avail_w - bw);
             if (d.text.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.62f, 0.64f, 0.58f, 1.0f));
             if (ImGui::Button(shown.c_str(), ImVec2(bw, 0))) osk_open_for(&s, d);
             if (d.text.empty()) ImGui::PopStyleColor();
@@ -1782,7 +1824,7 @@ void draw_desc_range(Surface &s, int from, int to, float scale, const Desc **inl
             }
             if (!doc.empty()) {
                 float avail_h = ImGui::GetContentRegionAvail().y;
-                float doc_h = fmaxf(240.0f * scale, avail_h - 48.0f * scale);
+                float doc_h = fmaxf(180.0f * scale, fminf(avail_h - 130.0f * scale, 360.0f * scale));
                 ImGui::BeginChild("##doc_view", ImVec2(0.0f, doc_h), ImGuiChildFlags_Borders);
                 draw_document_md(doc, scale);
                 ImGui::EndChild();
@@ -1874,6 +1916,7 @@ void draw_surface_content(Surface &s, float scale, bool allow_sidebar) {
             ImGui::OpenPopup("##inline_ask");
             ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
             if (ImGui::BeginPopupModal("##inline_ask", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize)) {
+                g_inline_ask_open = true;
                 ImGui::PushTextWrapPos(520.0f * scale);
                 ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1.0f), "%s", inline_ask->label.c_str());
                 ImGui::Spacing();
@@ -1981,7 +2024,14 @@ void process_open_requests(bool menu_open) {
             g_drawer.reset();
             g_popup.reset();
             g_popup_standalone = false;
-            g_mods_stack.push_back(std::move(s));
+            if (!g_mods_stack.empty() && g_mods_stack.back().owner == s.owner &&
+                g_mods_stack.back().page_id == s.page_id) {
+                g_mods_stack.back().selected_nav = s.selected_nav;
+                g_mods_stack.back().first_build = true;
+            } else {
+                g_mods_stack.push_back(std::move(s));
+            }
+            if (g_core_opener) g_core_opener("core:mods");
         }
     }
 }
@@ -2149,6 +2199,8 @@ extern "C" {
 
 void ui_mods_set_core_opener(void (*fn)(const char *core_page)) { g_core_opener = fn; }
 
+int ui_mods_osk_open(void) { return g_osk.open ? 1 : 0; }
+
 int ui_mods_takes_input(void) {
     if (g_popup && g_popup_standalone) return 1;
     std::lock_guard<std::mutex> lk(g_mx);
@@ -2268,13 +2320,17 @@ void ui_mods_draw_tab_mods(float scale) {
         }
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.09f, 0.14f, 0.11f, 0.75f));
         ImGui::BeginChild("##modrow", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+        float row_x = ImGui::GetCursorPosX();
+        float avail_w = ImGui::GetContentRegionAvail().x;
         ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1.0f), "%s", rec.mod_name);
         ImGui::SameLine();
         if (rec.active) ImGui::TextColored(ImVec4(0.35f, 0.88f, 0.48f, 1.0f), "[Loaded]");
         else ImGui::TextColored(ImVec4(0.95f, 0.40f, 0.35f, 1.0f), "[Not loaded]");
         if (opt_owner >= 0) {
-            ImGui::SameLine(fmaxf(ImGui::GetWindowContentRegionMax().x - 130.0f * scale, ImGui::GetCursorPosX() + 16.0f * scale));
-            if (ImGui::Button("Options", ImVec2(120.0f * scale, 0))) {
+            float btn_w = 120.0f * scale;
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(row_x + avail_w - btn_w);
+            if (ImGui::Button("Options", ImVec2(btn_w, 0))) {
                 Surface s;
                 s.owner = opt_owner;
                 s.page_id = "options";
@@ -2292,6 +2348,8 @@ void ui_mods_draw_tab_mods(float scale) {
 }
 
 void ui_mods_draw_overlays(uint32_t w, uint32_t h, float scale, int menu_open, int *modal_out) {
+    if (g_inline_ask_open && modal_out) *modal_out = 1;
+    g_inline_ask_open = false;
     process_open_requests(menu_open != 0);
 
     // 1. Generic plugin notice banner (top center, smooth fade)
@@ -2421,33 +2479,35 @@ void ui_mods_draw_overlays(uint32_t w, uint32_t h, float scale, int menu_open, i
     }
     if (have_ask) {
         if (modal_out) *modal_out = 1;
+        if (!ImGui::IsPopupOpen("##plug_api_ask")) ImGui::OpenPopup("##plug_api_ask");
         ImGui::SetNextWindowPos(ImVec2((float)w * 0.5f, (float)h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::Begin("##plug_api_ask", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
-        ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-        ImGui::PushTextWrapPos(520.0f * scale);
-        ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1.0f), "%s", cur_ask.title.c_str());
-        ImGui::Spacing();
-        ImGui::TextWrapped("%s", cur_ask.text.c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::Spacing();
-        int ans = -2;
-        for (size_t ai = 0; ai < cur_ask.answers.size(); ai++) {
-            if (ai > 0) ImGui::SameLine();
-            if (ImGui::Button(cur_ask.answers[ai].c_str())) ans = (int)ai;
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(menu_text(UI_MENU_RESET_NO)) ||
-            ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
-            ans = -1;
-        ImGui::End();
-        if (ans >= -1) {
-            {
-                std::lock_guard<std::mutex> lk(g_mx);
-                if (!g_asks.empty() && g_asks.front().seq == cur_ask.seq) g_asks.pop_front();
+        if (ImGui::BeginPopupModal("##plug_api_ask", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                                             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+            ImGui::PushTextWrapPos(520.0f * scale);
+            ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1.0f), "%s", cur_ask.title.c_str());
+            ImGui::Spacing();
+            ImGui::TextWrapped("%s", cur_ask.text.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+            int ans = -2;
+            for (size_t ai = 0; ai < cur_ask.answers.size(); ai++) {
+                if (ai > 0) ImGui::SameLine();
+                if (ImGui::Button(cur_ask.answers[ai].c_str())) ans = (int)ai;
             }
-            if (cur_ask.answer) cur_ask.answer(cur_ask.user, cur_ask.id.c_str(), ans);
+            ImGui::SameLine();
+            if (ImGui::Button(menu_text(UI_MENU_RESET_NO)) ||
+                ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+                ans = -1;
+            if (ans >= -1) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            if (ans >= -1) {
+                {
+                    std::lock_guard<std::mutex> lk(g_mx);
+                    if (!g_asks.empty() && g_asks.front().seq == cur_ask.seq) g_asks.pop_front();
+                }
+                if (cur_ask.answer) cur_ask.answer(cur_ask.user, cur_ask.id.c_str(), ans);
+            }
         }
     }
 

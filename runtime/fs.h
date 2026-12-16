@@ -27,7 +27,9 @@ enum { FS_ENTRY_DIRECTORY = 0, FS_ENTRY_FILE = 1 };                 // nn::fs::D
 #define ROMFS_HANDLE_BASE 0x100000000ull
 int romfs_owns(const char *path);                          // path is on the mounted RomFS ("<mount>:...")
 int romfs_handle(uint64_t h);                              // h is a RomFS file handle
-uint32_t romfs_mount(const char *name);                    // nn::fs::MountRom; a second name is fatal
+uint32_t romfs_mount(const char *name);                    // nn::fs::MountRom (supports multiple mount names)
+int romfs_unmount(const char *name);                       // removes a RomFS mount name; 1 if found
+uint32_t romfs_host_path(const char *path, char *out, size_t cap);  // resolves "<mount>:/..." to host path
 uint32_t romfs_open(uint64_t *out, const char *path, int mode);
 uint32_t romfs_read(uint64_t *out, uint64_t h, int64_t offset, void *buffer, uint64_t size);
 uint32_t romfs_size(int64_t *out, uint64_t h);

@@ -823,7 +823,7 @@ void input_poll_player(int player, uint64_t *buttons, int32_t *lx, int32_t *ly, 
     *lx = a[0], *ly = a[1], *rx = a[2], *ry = a[3];
 }
 
-int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
+static int pad_read_impl(uint64_t *buttons, int32_t *lx, int32_t *ly, int with_keyboard) {
     static unsigned map_ver = ~0u;
     unsigned ver = cfg_version();
     if (map_ver != ver) {
@@ -837,9 +837,17 @@ int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
     memcpy(a, pad_axes, sizeof a);
     int have = pad != NULL;
     plat_mutex_unlock(&lock);
-    keyboard_read(&b, a);
+    if (with_keyboard) keyboard_read(&b, a);
     *buttons = b, *lx = a[0], *ly = a[1];
     return have;
+}
+
+int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
+    return pad_read_impl(buttons, lx, ly, 1);
+}
+
+int input_pad_read_physical(uint64_t *buttons, int32_t *lx, int32_t *ly) {
+    return pad_read_impl(buttons, lx, ly, 0);
 }
 
 // MTF_RUMBLE_STRENGTH (percent, 0 off) scales the game's amplitudes after MTF_RUMBLE_CURVE (an exponent: under 1

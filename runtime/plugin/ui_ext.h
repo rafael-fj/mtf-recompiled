@@ -18,6 +18,9 @@ int ui_mods_overlay_active(void);
 // Returns 1 if a standalone plugin popup or SHOW_NOW question wants input while the F1 menu itself is closed.
 int ui_mods_takes_input(void);
 
+// Returns 1 while the plugin on-screen keyboard modal is open (suppresses keyboard-as-gamepad navigation).
+int ui_mods_osk_open(void);
+
 // Built-in Mods tab inside the F1 menu.
 void ui_mods_draw_tab_mods(float scale);
 

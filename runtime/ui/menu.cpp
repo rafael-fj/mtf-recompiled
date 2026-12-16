@@ -176,7 +176,9 @@ static int stick_to_dpad(int32_t lx, int32_t ly) {
 static void pad_events(ImGuiIO &io, int reset) {
     uint64_t b;
     int32_t lx, ly;
-    int have = input_pad_read(&b, &lx, &ly);
+    int have = (io.WantTextInput || ui_mods_osk_open())
+             ? input_pad_read_physical(&b, &lx, &ly)
+             : input_pad_read(&b, &lx, &ly);
     if (have) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     else io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
     stick_dir = stick_to_dpad(lx, ly);
@@ -1464,7 +1466,7 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
 
     int extra_tabs = ui_mods_extra_tab_count();
     int total_tabs = TAB_COUNT + extra_tabs;
-    int step = g_modal || binds_modal()                                                                 ? 0
+    int step = g_modal || binds_modal() || ImGui::GetIO().WantTextInput                                ? 0
              : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
              : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1
                                                                                                         : 0;

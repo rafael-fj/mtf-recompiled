@@ -231,6 +231,7 @@ static inline int *kern_host_depth(void *thread) { return (int *)thread + 1; }
 void kern_host_left(void *thread);                         // back at depth 0 with a preempt request pending
                                                            // asynchronous preemption counters)
 void kern_sched_report(uint64_t frame);                    // MTF_TRACE=sched: per-thread time split, on present
+void kern_dump_threads(void);                              // diagnostic dump of live guest threads and core owners
 uint32_t kern_handle_new(int kind, void *obj);             // kind: KERN_SESSION or KERN_TMEM (ipc.c)
 void *kern_handle_get(uint32_t h, int kind);
 void kern_handle_close(uint32_t h);                        // CloseHandle from the host side, any thread; fatal on a

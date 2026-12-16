@@ -312,13 +312,13 @@ static uint64_t api_call(MtfCpu *c, uint64_t fn, int n, ...) {
 static uint64_t api_call_original(MtfCpu *m) {
     Cpu *c = (Cpu *)m;
     if (c->pc >= RT_HOSTFN_BASE && c->pc < RT_RET_HOST) {
-        if (hostfn_has_original(c->pc)) return rt_original(c);
         const char *name = hostfn_name(c->pc);
         GuestFn st = name ? hostfn_stock(name) : NULL;
         if (st) {
             st(c);
             return c->x[0];
         }
+        if (hostfn_has_original(c->pc)) return rt_original(c);
         rt_fatal("plugin: call_original at %#llx (%s): no guest or stock original",
                  (unsigned long long)c->pc, name ? name : "?");
     }
