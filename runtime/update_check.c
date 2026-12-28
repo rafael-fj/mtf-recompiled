@@ -305,6 +305,9 @@ void update_check_start(void) {
     g_started = 1;
     plat_mutex_unlock(&g_lock);
 
+    const char *rl = getenv("RECOMPLAUNCHER");
+    if (rl && !strcmp(rl, "1")) return;
+
     const char *e = cfg_get("MTF_UPDATE_CHECK");
     if (e && !strcmp(e, "0")) return;
 

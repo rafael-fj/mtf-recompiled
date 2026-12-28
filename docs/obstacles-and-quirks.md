@@ -267,3 +267,24 @@ This catalog tracks every *Mario Tennis Fever*-specific technical obstacle using
 - **Root Cause:** (a) `webrtc_broadcast_media` checked `data[1] == 0` instead of `(data[1] & 1) == 0`, never dropping AV1/H.264 delta frames on congestion; (b) `ws_broadcast_bin` skipped `select()` on keyframes and silently called `closesocket()` on `SO_SNDTIMEO`; (c) JS checked `av01.0.04M.08` without `colorSpace` and looped infinitely on decode errors; (d) `pc.onconnectionstatechange` never cleared `dcIn = null` on WebRTC failure, and `500 ms` remote input timeout dropped P2 inputs on tunnel hiccups.
 - **Fix:** Fixed delta-frame bitmask (`stream_webrtc.cpp`), added 50 ms `select()` keyframe backpressure + `av01.0.08M.08` + automatic codec downgrade + `dcIn = null` + `1500 ms` input grace window (`stream_host.c`), and handled `MF_E_NOTACCEPTING` in `stream_hwenc.cpp` (`22e304f`, `d08ec99`).
 - **Verification:** Clean `build/fork/cmake` build + `python tools/check_content.py` (`exit 0`).
+
+## 36. Adventure Mode Camera-Cut Shadow Flickering & Object Pop-In (First Run)
+- **Symptom:** On first-time Adventure Mode testing (`v1.0.2`), brief shadow flickering and delayed object appearance occurred on camera/scene cuts, alongside `523–545 ms` frame spikes.
+- **Root Cause:** `528` new GPL pipelines were compiled on the fly (`38` waiting draws, `13` waits ended at their limit, plus `one-shot, skipped after all` draws) while `MTF_PIPE_SKIP=fullscreen` skipped unbuilt draws until workers finished.
+- **Status / Next Step:** Pending second-pass verification with `pipeline-keys.bin` populated and evaluation of pre-warming Adventure Mode keys.
+
+## 37. RecompLauncher Report (`v1.0.0`, 4P ~30 min): Character-Select Hitch & `HANG WATCHDOG`
+- **Symptom:** Player on `v1.0.0` (Core Ultra 9 185H + RTX 4090 Laptop) reported severe stuttering entering character select and a crash/hang after ~30 minutes of 4-player play.
+- **Log Findings (`mtf-recompiled-report-165711-mtf-recompiled.log`):**
+  - Character select / menu transitions hit `510.5 ms` worst frame (`403` GPL fast links, `fragment output libraries` max `150.47 ms`), before `v1.0.2` write-watch coalescing (`2c6a531`) existed.
+  - Late in the 4P session, 4 consecutive `HANG WATCHDOG (4s no progress)` events fired (`cur_fence=500468`, `521469`, `530641`, `532773`), plus `[RED] nvn: sampler pool ... of 4096 ids does not fit after 4096`.
+- **Status / Next Step:** Open for investigation (check if `v1.0.2` resolves the character-select hitch and investigate the 4P `HANG WATCHDOG` / sampler pool overlap).
+
+## 38. RecompLauncher `v1.0.2` `"This game's setup changed since you built it"` Loop (`prepare.done`)
+- **Symptom:** Players on `v1.0.2` (`176173`, `176205`) completed `MTF-Recomp-Setup.exe --prepare` cleanly (`prepare finished: ok`), yet clicking Play in RecompLauncher repeatedly prompted *"This game's setup changed since you built it. Pick your copy and it's built again."*
+- **Root Cause:** `recomplauncher.json` listed `"{install}/shaders.bin"` in `prepare.done`, whereas `MTF-Recomp-Setup.exe` outputs the `shaders/` directory and `mtf-install.json` (there is no `shaders.bin` file).
+- **Fix:** Updated `prepare.done` in `recomplauncher.json` to `["{install}/mtf-game.dll", "{install}/mtf-install.json"]`.
+
+## 39. DK Banana Fever Racket Crash & AMD Vega 7 Memory Pressure (`172190`, `169609`)
+- **DK Banana Racket (`172190`, `v1.0.2`, RTX 4050 Laptop):** Player reported a crash when DK's pair activated the banana racket power; the attached log was from the subsequent clean run (`gfx: window closed; exiting`), so a local repro with DK's Fever Racket is needed to capture the crash log.
+- **AMD Vega 7 / 16 GB RAM (`169609`, `v0.1.8` log):** Process exited abruptly under heavy memory pressure (`2.63 GiB` imported + `15`x `256 MiB` headroom blocks on `memory type 0`). Lowered `vk_headroom.c` budget cap from `85%` to `70%` on `VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU`.

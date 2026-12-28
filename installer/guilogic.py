@@ -318,6 +318,9 @@ else:
 def send_break(proc, python=None):
     """Ctrl+Break to the process group of proc (started with CREATE_NEW_PROCESS_GROUP). The window itself may have no
     console (pythonw), so a short helper process attaches to the child's console and sends it."""
+    if sys.platform != 'win32':
+        proc.terminate()
+        return True
     helper = [str(python or sys.executable), '-c', _BREAK, str(proc.pid)]
     r = subprocess.run(helper, creationflags=CREATE_NO_WINDOW, capture_output=True)
     return r.returncode == 0
@@ -333,8 +336,9 @@ class Process:
         self.helper_python = helper_python
         self.lines = queue.Queue()
         env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1', PYTHONUNBUFFERED='1')
+        kw = {'creationflags': CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
         self.proc = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+                                     stderr=subprocess.STDOUT, **kw)
         self.cancelled_at = None
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()

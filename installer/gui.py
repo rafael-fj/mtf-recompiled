@@ -536,13 +536,17 @@ class App:
         dest = Path(self.vars['dest'].get().strip())
         exe = dest / GAME_EXE
         if exe.is_file():
-            subprocess.Popen([str(exe)], cwd=str(dest), creationflags=subprocess.DETACHED_PROCESS, close_fds=True)
+            kw = {'creationflags': subprocess.DETACHED_PROCESS} if sys.platform == 'win32' else {}
+            subprocess.Popen([str(exe)], cwd=str(dest), close_fds=True, **kw)
         self.root.destroy()
 
     def open_folder(self):
         dest = self.model.dest
         if dest and Path(dest).is_dir():
-            os.startfile(dest)
+            if sys.platform == 'win32':
+                os.startfile(dest)
+            else:
+                subprocess.Popen(['xdg-open', str(dest)])
 
 
 # ---- self test ---------------------------------------------------------------------------------------------------

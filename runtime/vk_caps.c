@@ -3,21 +3,21 @@
 // Fallbacks (each also forced on any GPU by an environment switch, to test it where the GPU does not need it):
 //   - no shaderFloat64 (MTF_VK_NO_FLOAT64=1 clears the feature before vkCreateDevice): the translator lowers FP64 to
 //     FP32 ("softfloat64"), so no shader declares Float64.
-//   - storage buffers: the prebuilt NVN2 shaders compute storage offsets from the guest address rounded down to 16
+//   - storage buffers: the prebuilt NVN2 shaders compute storage offsets from the guest address rounded down to 64
 //     (PREBUILT_SBUF_ALIGN; the translator's unaligned storage path, translate.py sbuf_align), and vk_exec_draw.c ssbo_info
 //     binds the rounded-down address, so shader writes reach guest memory instead of a copy. That holds on every GPU
-//     whose minStorageBufferOffsetAlignment is 16 or less; MTF_VK_SSBO_ALIGN=<power of two> raises the alignment (a
-//     test: above 16 the shaders read shifted, logged in red).
+//     whose minStorageBufferOffsetAlignment is 64 or less (NVIDIA 16, AMD 4, Intel Arc B580 64); MTF_VK_SSBO_ALIGN=<power
+//     of two> raises the alignment (a test: above 64 the shaders read shifted, logged in red).
 //   - no graphics pipeline library with fast linking (MTF_GPL=0 forces it): vk_caps.gpl = 0, the extension stays disabled, and pipelines are built whole.
 //   - no 32-lane pin (no subgroupSizeControl, 32 outside min..max, or MTF_VK_SUBGROUP_PIN=0): stages run at the
 //     device's subgroupSize (SPIR-V 1.3 without a required size).
 //     MTF_VK_SUBGROUP=<n> pins n instead of 32 where the driver allows it.
-// Storage rounding is 16 on every GPU.
+// Storage rounding is 64 on every GPU (covers NVIDIA 16, AMD 4, Intel Arc 64).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define PREBUILT_SBUF_ALIGN 16u   // tools/shaders/translate.py SBUF_ALIGN
+#define PREBUILT_SBUF_ALIGN 64u   // tools/shaders/translate.py SBUF_ALIGN
 
 #include "cfg.h"
 #include "gfx.h"
@@ -147,6 +147,7 @@ void vk_caps_init(VkCtx *c) {
            gpl_fast ? "yes" : "no", (unsigned)gpl_lib, !gpl_lib || !gpl_fast || vk_caps.gpl ? "" : ", off by MTF_GPL=0");
     rt_log("vk caps: fallbacks: float64 %s, storage buffers %s %u, subgroup pin %u on stages %#x",
            vk_caps.float64 ? "native" : "softfloat64", vk_caps.sbuf_align ? "rounded down to" : "exact, alignment",
-           (unsigned)l->minStorageBufferOffsetAlignment, want, (unsigned)vk_caps.sg_pin_stages);
+           vk_caps.sbuf_align ? vk_caps.sbuf_align : (unsigned)l->minStorageBufferOffsetAlignment, want,
+           (unsigned)vk_caps.sg_pin_stages);
     free(ep);
 }

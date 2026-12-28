@@ -206,6 +206,6 @@ jobs:
           path: dist
 
       - name: Upload Linux Experimental archive to Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/MTF-Recomp-v*-Linux-x64-Experimental.tar.gz
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" dist/MTF-Recomp-v*-Linux-x64-Experimental.tar.gz --clobber

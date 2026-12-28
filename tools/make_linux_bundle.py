@@ -156,12 +156,14 @@ def package_linux_tar(version: str, out_dir: Path, bundle_dir: Path) -> Path:
         bundle_dir / "MTF-Recomp-Setup",
         '#!/usr/bin/env sh\n'
         'HERE="$(cd "$(dirname "$0")" && pwd)"\n'
+        'export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"\n'
         'exec "$HERE/python/bin/python3" -m installer.gui "$@"\n',
     )
     _write_exec(
         bundle_dir / "MTF-Recomp-Setup-CLI",
         '#!/usr/bin/env sh\n'
         'HERE="$(cd "$(dirname "$0")" && pwd)"\n'
+        'export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"\n'
         'exec "$HERE/python/bin/python3" -m installer "$@"\n',
     )
     (bundle_dir / "README-LINUX-EXPERIMENTAL.txt").write_text(

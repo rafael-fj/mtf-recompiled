@@ -97,8 +97,9 @@ def dev_layout(root):
     commit = ''
     if shutil.which('git'):
         try:
+            kw = {'creationflags': getattr(subprocess, 'CREATE_NO_WINDOW', 0)} if IS_WIN else {}
             commit = subprocess.run(['git', '-C', str(root), 'rev-parse', '--short', 'HEAD'], capture_output=True,
-                                    text=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout.strip()
+                                    text=True, **kw).stdout.strip()
         except OSError:
             commit = ''
     vf = root / 'VERSION'

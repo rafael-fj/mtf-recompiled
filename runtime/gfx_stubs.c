@@ -88,6 +88,7 @@ void ov_dynamic_fps_sync(Cpu *c) {
     if (!fn) return;
     if (!cfg_bool("MTF_DYNAMIC_FPS")) {
         s_skip_tick = 0;
+        rt_patch_on[1] = 0;
         fn(c);
         return;
     }

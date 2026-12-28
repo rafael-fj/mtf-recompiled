@@ -996,6 +996,8 @@ int vk_patch_r8_atlas(const uint8_t *old_px, const uint8_t *new_px, const uint8_
     for (int ai = 0; ai < n_r8_atlases; ai++) {
         R8Atlas *a = &r8_atlases[ai];
         if ((uint32_t)w > a->w || (uint32_t)h > a->h) continue;
+        uint64_t aneed = a->linear ? (uint64_t)a->h * a->stride : a->tex->t.L.size;
+        if (!mem_guest_readable((uintptr_t)a->mem, aneed)) continue;
         uint8_t *tmp = NULL;
         const uint8_t *base = a->mem;
         uint32_t stride = a->stride;
@@ -1049,6 +1051,20 @@ static void upload(Tex *e) {
         register_r8_atlas(e, (uint8_t *)t->mem, d->width, d->height, nvn_tex_linear_stride(d), 1);
     }
     int linear = nvn_tex_is_linear(d), is3d = d->target == NVN_TEXTURE_TARGET_3D, one_d = e->pub.type == VK_IMAGE_TYPE_1D;
+    uint64_t need = t->L.size;
+    if (linear) {
+        uint32_t lrows = one_d ? 1 : (d->height + bh - 1) / bh;
+        uint64_t lneed = lrows ? (uint64_t)(lrows - 1) * nvn_tex_linear_stride(d) +
+                                 (uint64_t)((d->width + bw - 1) / bw) * (uint64_t)bpb
+                               : 0;
+        if (lneed > need) need = lneed;
+    }
+    int readable = need == 0 || mem_guest_readable((uintptr_t)t->mem, need);
+    if (!readable) {
+        static volatile int32_t n_unmapped;
+        log_limited(&n_unmapped, "texture %#llx fmt %#x %ux%u: guest storage (%llu bytes) is not readable; uploaded as zeros",
+                    (unsigned long long)e->pub.addr, d->format, d->width, d->height, (unsigned long long)need);
+    }
     uint32_t levels = linear ? 1 : e->pub.levels, layers = linear ? 1 : e->pub.layers;
     int astc = e->f.astc_bw != 0, rgb = e->f.expand_rgb;
     int agpu = astc && vk_astc_gpu(), acheck = agpu && vk_astc_mode() == VK_ASTC_CHECK;   // raw blocks to the GPU
@@ -1088,7 +1104,9 @@ static void upload(Tex *e) {
             size_t raw = (size_t)rb * rows * sl;
             rg[k].bufferOffset -= base;
             uint8_t *dst = stg + rg[k].bufferOffset, *tmp = (astc && !agpu) || rgb ? malloc(raw) : NULL;
-            if (nvn_deswizzle(d, lv, ly, t->mem, tmp ? tmp : dst, rb)) {
+            if (!readable) {
+                memset(tmp ? tmp : dst, 0, raw);
+            } else if (nvn_deswizzle(d, lv, ly, t->mem, tmp ? tmp : dst, rb)) {
                 log_limited(&n_bad, "texture %#llx fmt %#x target %d: level %u layer %u has no CPU layout; uploaded as zeros",
                             (unsigned long long)e->pub.addr, d->format, d->target, lv, ly);
                 memset(tmp ? tmp : dst, 0, raw);
@@ -1186,7 +1204,8 @@ static int storage_rewritten(const Tex *e, uint32_t since, uint32_t *now) {
     uint64_t lo = (e->pub.addr + 0xfff) & ~0xfffull, hi = (e->pub.addr + e->t.L.size) & ~0xfffull;
     if (hi <= lo) lo = e->pub.addr, hi = e->pub.addr + e->t.L.size;
     int ch = vk_mem_changed(lo, hi - lo, since, now);
-    if (ch != 1 || !since || !e->snap || memcmp(e->snap, (const void *)(uintptr_t)e->pub.addr, e->t.L.size)) return ch == 1;
+    if (ch != 1 || !since || !e->snap || !mem_guest_readable(e->pub.addr, e->t.L.size) ||
+        memcmp(e->snap, (const void *)(uintptr_t)e->pub.addr, e->t.L.size)) return ch == 1;
     log_limited(&n_kept, "write-back of %#llx kept: fmt %#x %ux%u, %llu bytes; a neighbour wrote its page",
                 (unsigned long long)e->pub.addr, e->t.d.format, e->t.d.width, e->t.d.height,
                 (unsigned long long)e->t.L.size);
@@ -1421,7 +1440,8 @@ void vk_texture_gpu_written(const tex_t *t) {
             if (wb_exact < 0) wb_exact = cfg_bool("MTF_WB_EXACT");
             if (wb_exact && !e->snap && e->t.L.size <= SNAP_MAX && fills_no_page(e) && !(e->snap = malloc(SNAP_MAX)))
                 rt_fatal("vk: out of memory for a texture's storage copy");
-            if (e->snap) memcpy(e->snap, (const void *)(uintptr_t)e->pub.addr, e->t.L.size);
+            if (e->snap && mem_guest_readable(e->pub.addr, e->t.L.size))
+                memcpy(e->snap, (const void *)(uintptr_t)e->pub.addr, e->t.L.size);
             e->gpu_seq = ++gpu_writes;
             e->gpu_fence = vk_exec_recording_fence();
             uint64_t fr = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);

@@ -7,7 +7,7 @@ the Ampere flag, compute's driver constant layout (control +0xa9..+0xba) and the
 (profiles/<id>/shader_facts.tsv). It writes <key>.spv and <key>.res.json, the reflection the runtime binds by.
 It is built with
   dotnet build tools/xlate/dmsh_xlate.csproj -c Release -o build/toolchain/dmsh_xlate-sbuf
-Every job carries sbuf_align (--sbuf-align, 16): storage buffers are addressed from their guest address rounded down to
+Every job carries sbuf_align (--sbuf-align, 64): storage buffers are addressed from their guest address rounded down to
 it, which is where the runtime binds them (vk_caps.c, vk_exec_draw.c ssbo_info).
 
 The job layout is adapted code (THIRD_PARTY_NOTICES.md). Task and mesh
@@ -33,7 +33,7 @@ DEFAULT_OUT = PROJECT_ROOT / "build" / "generated" / "shaders" / "spv"
 DEFAULT_FACTS = PROJECT_ROOT / "profiles" / "0400D4201C6EA000" / "shader_facts.tsv"
 DEFAULT_ANSWERS = PROJECT_ROOT / "profiles" / "0400D4201C6EA000" / "shader_answers.tsv"   # always applied
 DEFAULT_XLATE = PROJECT_ROOT / "build" / "toolchain" / "dmsh_xlate-sbuf" / "dmsh_xlate.dll"
-SBUF_ALIGN = 16   # vk_caps.c PREBUILT_SBUF_ALIGN: the runtime binds storage buffers at their address rounded down to it
+SBUF_ALIGN = 64   # vk_caps.c PREBUILT_SBUF_ALIGN: the runtime binds storage buffers at their address rounded down to it
 TESS_MODE_DEFAULT = 0x202   # quads, equal spacing, counter-clockwise, connected: what this game's hull shaders declare
 DOTNET = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "dotnet" / "dotnet.exe"
 

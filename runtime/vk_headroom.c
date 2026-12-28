@@ -62,7 +62,8 @@ static int room(const VkCtx *c, uint32_t type, VkDeviceSize block) {
     VmaBudget b[VK_MAX_MEMORY_HEAPS];
     vmaGetHeapBudgets(c->vma, b);
     const VmaBudget *h = &b[c->mem_props.memoryTypes[type].heapIndex];
-    return h->budget && h->usage + 2 * block <= h->budget / 100 * 85;
+    int pct = (c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 70 : 85;
+    return h->budget && h->usage + 2 * block <= h->budget / 100 * pct;
 }
 
 static void drop_anchor(const VkCtx *c, uint32_t type) {

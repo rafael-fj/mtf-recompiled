@@ -342,3 +342,12 @@
   - Fixed `webrtc_broadcast_media` delta detection (`data[1] == 0` -> `(data[1] & 1) == 0`) in [runtime/stream_webrtc.cpp](../runtime/stream_webrtc.cpp) so H.264/AV1 delta frames drop under DataChannel congestion.
   - Fixed silent `closesocket` on WebSocket keyframe bursts in `ws_broadcast_bin` (50 ms `select()` + keyframe retry), updated AV1 WebCodecs string to `av01.0.08M.08` with automatic `VideoDecoder` error downgrade to H.264/VP8, cleared `dcIn = null` on WebRTC disconnect/failure, and widened `stream_host_remote_poll` grace window `500 ms -> 1500 ms` ([runtime/stream_host.c](../runtime/stream_host.c)).
   - Handled `MF_E_NOTACCEPTING` in async Media Foundation encoders ([runtime/stream_hwenc.cpp](../runtime/stream_hwenc.cpp)).
+
+### 2026-12-28 — `v1.0.3` Release Hardening (RecompLauncher, Linux Installer, Intel Arc, Code 71 & iGPU)
+- **RecompLauncher & Linux Installer:**
+  - Updated [recomplauncher.json](../recomplauncher.json): fixed `prepare.done` (`{install}/mtf-install.json`, #40), added `start.opens = "game"`, Linux `start.program` (`mtf-recomp`, `bin/mtf-recomp`, #45), `prepare.program` (`MTF-Recomp-Setup`), and `system.linux` (`glibc 2.31`, Vulkan `1.3`).
+  - Added `RECOMPLAUNCHER=1` suppression in [runtime/update_check.c](../runtime/update_check.c), `PYTHONPATH` export in [tools/make_linux_bundle.py](../tools/make_linux_bundle.py), and `gh release upload --clobber` in [.github/workflows/release.yml](../.github/workflows/release.yml).
+  - Guarded Windows-only `creationflags`, `os.startfile`, and `send_break` in `installer/{gui,guilogic,layout,steps}.py` (`227321`).
+- **GPU & Runtime Fixes:**
+  - Bumped SSBO alignment to `64` (`tools/shaders/translate.py`, `runtime/vk_caps.c`) for Intel Arc B580 (`#49`) and updated 13 vertex-input entries in [profiles/0400D4201C6EA000/shader_answers.tsv](../profiles/0400D4201C6EA000/shader_answers.tsv).
+  - Added `mem_guest_readable()` guards in [runtime/vk_texture.c](../runtime/vk_texture.c) for `code 71` `nvn_deswizzle()` faults (`#50`, `#47`, `#37`, `#34`), cleared `rt_patch_on[1]` on `MTF_DYNAMIC_FPS` disable in [runtime/gfx_stubs.c](../runtime/gfx_stubs.c), and lowered iGPU VRAM headroom cap `85% -> 70%` in [runtime/vk_headroom.c](../runtime/vk_headroom.c).
