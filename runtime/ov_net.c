@@ -20,7 +20,6 @@
 #include "platform/platform.h"
 
 #define RES_UNAVAILABLE 0x2A2u   // the generic failure of a network feature that is not there
-#define SK_ENETDOWN 50           // Horizon's BSD errno
 #define EAI_FAIL 4
 
 static void nothing(Cpu *c) { (void)c; }
@@ -33,9 +32,16 @@ static void ldn_ov_init(Cpu *c) { uint32_t r = ldn_initialize(); rt_log("ldn: In
 static void ldn_ov_fini(Cpu *c) { (void)c; rt_log("ldn: Finalize()"); ldn_finalize(); }
 static void ldn_ov_state(Cpu *c) { ret_x(c, ldn_get_state()); }
 static void ldn_ov_attach(Cpu *c) {
-    rt_log("ldn: AttachStateChangeEvent(%#llx)", (unsigned long long)arg_x(c, 0));
-    kern_bind_system_event(c, arg_x(c, 0), 0);
-    ldn_attach_state_event(arg_x(c, 0));
+    uint64_t event = arg_x(c, 0);
+    rt_log("ldn: AttachStateChangeEvent(%#llx)", (unsigned long long)event);
+    if (!ldn_enabled()) {
+        ret_x(c, LDN_RES_UNAVAILABLE);
+        return;
+    }
+    // Creating the event calls back into the guest and changes x0.
+    kern_bind_system_event(c, event, 0);
+    ldn_attach_state_event(event);
+    ret_x(c, LDN_RES_OK);
 }
 static void ldn_ov_open_station(Cpu *c) { uint32_t r = ldn_open_station(); rt_log("ldn: OpenStation() -> %#x", r); ret_x(c, r); }
 static void ldn_ov_close_station(Cpu *c) { uint32_t r = ldn_close_station(); rt_log("ldn: CloseStation() -> %#x", r); ret_x(c, r); }
@@ -45,8 +51,9 @@ static void ldn_ov_disconnect(Cpu *c) { uint32_t r = ldn_disconnect(); rt_log("l
 static void ldn_ov_destroy(Cpu *c) { uint32_t r = ldn_destroy_network(); rt_log("ldn: DestroyNetwork() -> %#x", r); ret_x(c, r); }
 static void ldn_ov_scan(Cpu *c) {
     int32_t *cnt = arg_p(c, 1);
-    uint32_t r = ldn_scan(arg_p(c, 0), cnt, (int32_t)arg_x(c, 4), arg_p(c, 3));
-    rt_log("ldn: Scan(max=%d) -> %#x (found=%d)", (int)arg_x(c, 4), r, cnt ? *cnt : -1);
+    int32_t max_count = (int32_t)arg_x(c, 2);
+    uint32_t r = ldn_scan(arg_p(c, 0), cnt, max_count, arg_p(c, 3));
+    rt_log("ldn: Scan(max=%d) -> %#x (found=%d)", max_count, r, cnt ? *cnt : -1);
     ret_x(c, r);
 }
 static void ldn_ov_create(Cpu *c) {
@@ -74,7 +81,8 @@ HOST_OVERRIDE("_ZN2nn3ldn10InitializeEv", ldn_ov_init);
 HOST_OVERRIDE("_ZN2nn3ldn8FinalizeEv", ldn_ov_fini);
 HOST_OVERRIDE("_ZN2nn3ldn8GetStateEv", ldn_ov_state);
 HOST_OVERRIDE("_ZN2nn3ldn22AttachStateChangeEventEPNS_2os15SystemEventTypeE", ldn_ov_attach);
-HOST_OVERRIDE("_ZN2nn3ldn11SetProtocolENS0_8ProtocolE", nothing);
+// The game checks the Result in x0 before opening an access point or station.
+HOST_OVERRIDE("_ZN2nn3ldn11SetProtocolENS0_8ProtocolE", ldn_ov_ok_if_enabled);
 HOST_OVERRIDE("_ZN2nn3ldn11OpenStationEv", ldn_ov_open_station);
 HOST_OVERRIDE("_ZN2nn3ldn12CloseStationEv", ldn_ov_close_station);
 HOST_OVERRIDE("_ZN2nn3ldn15OpenAccessPointEv", ldn_ov_open_ap);
@@ -138,7 +146,7 @@ static struct { volatile int used; volatile uint64_t count; int semaphore; } efd
 static PlatMutex efd_lock = PLAT_MUTEX_INIT;
 static int efd_index(int fd) { return fd >= EFD_BASE && fd < EFD_BASE + EFD_MAX && efd[fd - EFD_BASE].used ? fd - EFD_BASE : -1; }
 
-static void sk_errno(Cpu *c) { ret_x(c, (uint64_t)(ldn_enabled() ? ldn_sock_last_errno() : SK_ENETDOWN)); }
+static void sk_errno(Cpu *c) { ret_x(c, (uint64_t)(ldn_enabled() ? ldn_sock_last_errno() : LDN_ERR_NET_DOWN)); }
 static void sk_socket(Cpu *c) {
     int fd = ldn_sock_socket((int)arg_x(c, 0), (int)arg_x(c, 1), (int)arg_x(c, 2));
     rt_log("socket: Socket(fam=%d, type=%d, proto=%d) -> %d", (int)arg_x(c, 0), (int)arg_x(c, 1), (int)arg_x(c, 2), fd);

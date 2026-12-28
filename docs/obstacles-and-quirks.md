@@ -288,3 +288,21 @@ This catalog tracks every *Mario Tennis Fever*-specific technical obstacle using
 ## 39. DK Banana Fever Racket Crash & AMD Vega 7 Memory Pressure (`172190`, `169609`)
 - **DK Banana Racket (`172190`, `v1.0.2`, RTX 4050 Laptop):** Player reported a crash when DK's pair activated the banana racket power; the attached log was from the subsequent clean run (`gfx: window closed; exiting`), so a local repro with DK's Fever Racket is needed to capture the crash log.
 - **AMD Vega 7 / 16 GB RAM (`169609`, `v0.1.8` log):** Process exited abruptly under heavy memory pressure (`2.63 GiB` imported + `15`x `256 MiB` headroom blocks on `memory type 0`). Lowered `vk_headroom.c` budget cap from `85%` to `70%` on `VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU`.
+
+## 40. Native Local Play Returns to the Main Menu
+- **Symptom:** The game finalizes LDN and returns to the main menu before opening a room.
+- **Root Cause:** The caller checks the result of `nn::ldn::SetProtocol`. The empty override left the input protocol enum in the result register. After that check passed, `AttachStateChangeEvent` reused the result register as an address after SDK calls had put a handle there.
+- **Fix:** Return explicit results from both overrides, preserve the event address across the SDK calls, and clear the stored address when LDN is finalized.
+- **Verification:** The Windows test runtime builds and passes `--selftest`. With these two fixes applied, the game reaches the initial network information query without crashing.
+
+## 41. Native Local Play Stops Before the Lobby
+- **Symptom:** The initial network information query aborts the menu flow. After it is corrected, room creation succeeds but the screen can stay on the waiting dialog.
+- **Root Cause:** The empty-room query returned a different error than the game's expected invalid-state result. The UDP receive path also ignored `MSG_DONTWAIT`.
+- **Fix:** Return the expected invalid-state result and honor `MSG_DONTWAIT` without blocking a guest core. Read the scan capacity from the correct argument and bind the host to the discovery port after scanning.
+- **Follow-up:** The game still rejected a room until the runtime returned network information in the guest layout and preserved the advertisement set before creation. The host now opens the waiting room and replies to discovery. A match between PCs has yet to be tested.
+
+## 42. Guest Returns to Room Selection After Joining Over VPN
+- **Symptom:** The guest finds the room and the LDN join succeeds, but the game returns to room selection on separate PCs.
+- **Root Cause:** Join and sync packets copied the host's self-entry into the guest's routing table. Its loopback address only worked when both instances ran on one PC.
+- **Fix:** On the guest, accept join and sync from the selected host endpoint and use that source address for the host's peer entry.
+- **Verification:** The updated Windows runtime passed `--selftest`, and the players confirmed joining over Radmin VPN from two PCs.

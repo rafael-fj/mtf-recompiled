@@ -351,3 +351,8 @@
 - **GPU & Runtime Fixes:**
   - Bumped SSBO alignment to `64` (`tools/shaders/translate.py`, `runtime/vk_caps.c`) for Intel Arc B580 (`#49`) and updated 13 vertex-input entries in [profiles/0400D4201C6EA000/shader_answers.tsv](../profiles/0400D4201C6EA000/shader_answers.tsv).
   - Added `mem_guest_readable()` guards in [runtime/vk_texture.c](../runtime/vk_texture.c) for `code 71` `nvn_deswizzle()` faults (`#50`, `#47`, `#37`, `#34`), cleared `rt_patch_on[1]` on `MTF_DYNAMIC_FPS` disable in [runtime/gfx_stubs.c](../runtime/gfx_stubs.c), and lowered iGPU VRAM headroom cap `85% -> 70%` in [runtime/vk_headroom.c](../runtime/vk_headroom.c).
+
+### 2026-12-28 — Native Local Play on LAN & VPN (PR #30 by `@jaozinisbad`)
+- Adapted PR #30 (`runtime/ldn.h`, `runtime/ldn.c`, `runtime/ov_net.c`) onto `main`:
+  - Fixed `nn::ldn::SetProtocol` and `AttachStateChangeEvent` return values/event-address preservation, `LDN_RES_INVALID_STATE` (`0x40CB`), `nn::ldn::Scan` capacity argument (`x2`), and `LdnSpecificNetworkInfo` / `GetSecurityParameter` ABI layout (bumped control packet magic to `'LDN2'`).
+  - Preserved pre-creation `advertise_data`, ensured host rebinds to `base_ctrl_port()` after scanning, mapped `nn::socket::GetLastError` to Linux/Horizon errno values (`11`/`98`/`100`/`104`/`107`), honored `MSG_DONTWAIT` (`0x80`) and logical non-blocking state in `ldn_sock_recvfrom`, and routed guest traffic to the actual host packet source IP/port for LAN/VPN play.
