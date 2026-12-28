@@ -208,4 +208,4 @@ jobs:
       - name: Upload Linux Experimental archive to Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.ref_name }}" dist/MTF-Recomp-v*-Linux-x64-Experimental.tar.gz --clobber
+        run: gh release upload "${{ github.ref_name }}" dist/MTF-Recomp-v*-Linux-x64-Experimental.tar.gz --repo "${{ github.repository }}" --clobber
