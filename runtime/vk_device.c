@@ -513,13 +513,16 @@ static void apply_recommended_preset(void) {
         }
     }
     int discrete = g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    int discrete_high = discrete && vram_mib >= 6144;
+    int discrete_mid = discrete && vram_mib > 4096 && !discrete_high;
+    int discrete_low = discrete && vram_mib <= 4096;
     int dlaa = vk_dlaa_available();
-    const char *tier = dlaa ? "rtx-dlaa" : (discrete && vram_mib >= 6144) ? "discrete-high"
-                     : discrete ? "discrete-mid" : "integrated-low";
-    const char *smaa = dlaa ? "off" : (discrete && vram_mib >= 6144) ? "high" : discrete ? "medium" : "off";
+    const char *tier = dlaa ? "rtx-dlaa" : discrete_high ? "discrete-high"
+                     : discrete_mid ? "discrete-mid" : discrete_low ? "discrete-low" : "integrated-low";
+    const char *smaa = dlaa ? "off" : discrete_high ? "high" : discrete_mid ? "medium" : discrete_low ? "low" : "off";
     const char *fxaa = dlaa ? "0" : "1";
-    const char *aniso = dlaa || (discrete && vram_mib >= 6144) ? "16" : discrete ? "8" : "4";
-    const char *shadow = (dlaa || discrete) ? "2" : "1";
+    const char *aniso = dlaa || discrete_high ? "16" : discrete_mid ? "8" : "4";
+    const char *shadow = (dlaa && !discrete_low) || discrete_high || discrete_mid ? "2" : "1";
     if (!cfg_get("MTF_DLAA") && dlaa) cfg_set("MTF_DLAA", "1");
     if (!cfg_get("MTF_DLSS") && dlaa) cfg_set("MTF_DLSS", "dlaa");
     if (!cfg_get("MTF_SMAA")) cfg_set("MTF_SMAA", smaa);

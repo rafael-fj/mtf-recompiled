@@ -311,8 +311,18 @@ static void drain(CvDec *d, int took) {
 
 static void vpx_open(CvDec *d) {   // (re)creates the codec state: a new stream starts at the next key frame
     if (d->vpx_ok) vpx_codec_destroy(&d->vpx);
-    vpx_codec_dec_cfg_t cfg = {.threads = 4, .w = d->w, .h = d->h};
+    unsigned ncpu = plat_cpu_count();
+    unsigned threads = d->vp8 ? 4 : ncpu >= 8 ? 8 : ncpu ? ncpu : 4;
+    int requested = cfg_int("MTF_VP9_THREADS");
+    if (!d->vp8 && requested >= 1 && requested <= 16) threads = (unsigned)requested;
+    vpx_codec_dec_cfg_t cfg = {.threads = threads, .w = d->w, .h = d->h};
     d->vpx_ok = vpx_codec_dec_init(&d->vpx, d->vp8 ? vpx_codec_vp8_dx() : vpx_codec_vp9_dx(), &cfg, 0) == VPX_CODEC_OK;
+    if (d->vpx_ok && !d->vp8) {
+        const char *row_opt = cfg_get("MTF_VP9_ROW_MT");
+        int row = !row_opt || !*row_opt || cfg_bool("MTF_VP9_ROW_MT");
+        if (row && vpx_codec_control(&d->vpx, VP9D_SET_ROW_MT, 1) != VPX_CODEC_OK) row = 0;
+        rt_log("codec: VP9 decoder configuration: %u threads, row threading %s", threads, row ? "on" : "off");
+    }
     if (!d->vpx_ok) rt_log("[RED] codec: %s decoder: libvpx init failed", d->vp8 ? "VP8" : "VP9");
 }
 

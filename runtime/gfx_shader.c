@@ -240,11 +240,13 @@ static void add_res(GfxShader *s, int kind, const char *o, const char *e) {
 
 // SPIR-V opcodes and enumerants used below (SPIR-V 1.6 specification, section 3).
 enum { OP_ENTRY_POINT = 15, OP_EXECUTION_MODE = 16, OP_TYPE_INT = 21, OP_TYPE_FLOAT = 22, OP_TYPE_VECTOR = 23,
-       OP_TYPE_ARRAY = 28, OP_TYPE_POINTER = 32, OP_VARIABLE = 59, OP_DECORATE = 71,
+       OP_TYPE_ARRAY = 28, OP_TYPE_POINTER = 32, OP_CONSTANT = 43, OP_VARIABLE = 59, OP_LOAD = 61, OP_STORE = 62,
+       OP_DECORATE = 71, OP_BITCAST = 124, OP_I_SUB = 130, OP_BITWISE_AND = 199,
        DEC_BUILTIN = 11, DEC_LOCATION = 30, DEC_COMPONENT = 31, SC_INPUT = 1, SC_OUTPUT = 3, EM_LOCAL_SIZE = 17 };
 
-// Interface Locations and the compute workgroup size from the module. Ids beyond 2^20 are ignored (the
-// translator's modules stay far below).
+// Interface Locations, compute workgroup size, and (for SSBO shaders) the unaligned-storage rounding constant
+// (GlobalToStorage.cs: `baseMasked = baseAddr & -align; hostOffset = globalAddr - baseMasked`) from the module.
+// Ids beyond 2^20 are ignored (the translator's modules stay far below).
 static void reflect_spirv(GfxShader *s) {
     const uint32_t *w = s->spirv;
     uint64_t n = s->words;
@@ -255,7 +257,12 @@ static void reflect_spirv(GfxShader *s) {
     int32_t *loc = calloc(bound, sizeof *loc);
     uint8_t *packed = calloc(bound, 1), *ttype = calloc(bound, 1), *tcomps = calloc(bound, 1);
     uint32_t *pointee = calloc(bound, sizeof *pointee);
-    if (!loc || !packed || !ttype || !tcomps || !pointee) goto out;
+    int scan_sbuf = s->nres[GFX_RES_SSBO] > 0;
+    uint16_t *cal = scan_sbuf ? calloc(bound, sizeof *cal) : NULL;
+    uint16_t *and_al = scan_sbuf ? calloc(bound, sizeof *and_al) : NULL;
+    uint16_t *var_al = scan_sbuf ? calloc(bound, sizeof *var_al) : NULL;
+    uint16_t sbuf_align = 0;
+    if (!loc || !packed || !ttype || !tcomps || !pointee || (scan_sbuf && (!cal || !and_al || !var_al))) goto out;
     for (uint64_t i = 5; i < n;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
         if (!len || i + len > n) break;
@@ -285,11 +292,30 @@ static void reflect_spirv(GfxShader *s) {
                 if (sc == SC_INPUT) s->in_mask |= 1u << l, s->in[l] = io;
                 else s->out_mask |= 1u << l, s->out[l] = io;
             }
+        } else if (scan_sbuf && !sbuf_align) {
+            if (op == OP_CONSTANT && len == 4 && a[0] < bound && a[1] < bound &&
+                (ttype[a[0]] == GFX_TYPE_UINT || ttype[a[0]] == GFX_TYPE_SINT)) {
+                uint32_t al = 0u - a[2];
+                if (al >= 4 && al <= 256 && !(al & (al - 1))) cal[a[1]] = (uint16_t)al;
+            } else if (op == OP_BITWISE_AND && len == 5 && a[1] < bound) {
+                uint16_t al = (a[2] < bound && cal[a[2]]) ? cal[a[2]] : (a[3] < bound ? cal[a[3]] : 0);
+                if (al) and_al[a[1]] = al;
+            } else if (op == OP_BITCAST && len == 4 && a[1] < bound && a[2] < bound) {
+                if (and_al[a[2]]) and_al[a[1]] = and_al[a[2]];
+            } else if (op == OP_STORE && len >= 3 && a[0] < bound && a[1] < bound) {
+                if (and_al[a[1]]) var_al[a[0]] = and_al[a[1]];
+            } else if (op == OP_LOAD && len >= 4 && a[1] < bound && a[2] < bound) {
+                if (var_al[a[2]]) and_al[a[1]] = var_al[a[2]];
+            } else if (op == OP_I_SUB && len == 5 && a[3] < bound && and_al[a[3]]) {
+                sbuf_align = and_al[a[3]];
+            }
         }
         i += len;
     }
+    if (sbuf_align)
+        for (int j = 0; j < s->nres[GFX_RES_SSBO]; j++) s->res[GFX_RES_SSBO][j].sbuf_align = sbuf_align;
 out:
-    free(loc), free(packed), free(ttype), free(tcomps), free(pointee);
+    free(loc), free(packed), free(ttype), free(tcomps), free(pointee), free(cal), free(and_al), free(var_al);
 }
 
 // Every gradient sample (OpImageSampleExplicitLod with Grad) whose two gradients are each built from two components gets

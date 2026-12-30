@@ -58,11 +58,23 @@ static VkDeviceSize block_size(const VkCtx *c, uint32_t type) {
     return heap <= HR_SMALL_HEAP ? heap / 8 : 256ull << 20;   // VMA's default preferredLargeHeapBlockSize
 }
 
+static uint64_t device_vram_mib(const VkCtx *c) {
+    uint64_t vram_mib = 0;
+    for (uint32_t i = 0; i < c->mem_props.memoryHeapCount; i++) {
+        if (c->mem_props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+            uint64_t mib = c->mem_props.memoryHeaps[i].size >> 20;
+            if (mib > vram_mib) vram_mib = mib;
+        }
+    }
+    return vram_mib;
+}
+
 static int room(const VkCtx *c, uint32_t type, VkDeviceSize block) {
     VmaBudget b[VK_MAX_MEMORY_HEAPS];
     vmaGetHeapBudgets(c->vma, b);
     const VmaBudget *h = &b[c->mem_props.memoryTypes[type].heapIndex];
-    int pct = (c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 70 : 85;
+    int low_vram = c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU || device_vram_mib(c) <= 4096;
+    int pct = low_vram ? 70 : 85;
     return h->budget && h->usage + 2 * block <= h->budget / 100 * pct;
 }
 

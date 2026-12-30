@@ -764,11 +764,24 @@ static uint64_t drop_overwritten(uint64_t need, int *dropped) {
 
 static void sweep_pressure(void) {   // tex_lock held
     if (vram_pressure < 0) {
+        const VkCtx *c = vk_ctx();
+        uint64_t vram_mib = 0;
+        if (c) {
+            for (uint32_t i = 0; i < c->mem_props.memoryHeapCount; i++) {
+                if (c->mem_props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+                    uint64_t mib = c->mem_props.memoryHeaps[i].size >> 20;
+                    if (mib > vram_mib) vram_mib = mib;
+                }
+            }
+        }
+        int low_vram = c && vram_mib <= 4096;
+        int def_pressure = low_vram ? 80 : 90;
+        uint64_t def_released_mib = low_vram ? 128 : 256;
         const char *s = cfg_get("MTF_TEX_VRAM_PRESSURE");
-        vram_pressure = s && *s ? atoi(s) : 90;
-        if (vram_pressure < 0 || vram_pressure > 100) vram_pressure = 90;
+        vram_pressure = s && *s ? atoi(s) : def_pressure;
+        if (vram_pressure < 0 || vram_pressure > 100) vram_pressure = def_pressure;
         const char *m = cfg_get("MTF_TEX_RELEASED_MIB");
-        released_cap = (m && *m ? strtoull(m, NULL, 10) : 256) << 20;
+        released_cap = (m && *m ? strtoull(m, NULL, 10) : def_released_mib) << 20;
         rt_log("vk: released textures under VRAM pressure: %s%d%%; above %llu MiB of them: %s (MTF_TEX_RELEASED_MIB)",
                vram_pressure ? "dropped above " : "off", vram_pressure, (unsigned long long)(released_cap >> 20),
                released_cap ? "dropped" : "no cap");
@@ -2243,7 +2256,7 @@ static VkSampler make_sampler(VkCtx *c, const samp_par *d) {
 }
 
 void vk_sampler_register(int id, const samp_par *s) {
-    if (id < 0 || id >= (1 << 12)) rt_fatal("vk: sampler slot %d out of range", id);
+    if (id < 0 || id >= (1 << 16)) rt_fatal("vk: sampler slot %d out of range", id);
     lock();
     if (id >= nsslots) {
         int n = nsslots ? nsslots : 256;

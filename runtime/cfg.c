@@ -113,7 +113,7 @@ static const struct { const char *key, *def; } defaults[] = {
     {"LIB_PREBUILD", "1"},          // vk_pipeline.c: compute pipelines and stage libraries of known shaders built at boot
     {"PIPE_PREBUILD", "1"},         // vk_pipeline.c: graphics pipelines of earlier runs (pipeline-keys.bin) built at boot
     {"PIPE_PREWARM_BLOCK_MS", "3000"},   // vk_pipeline.c: max ms boot waits for prewarm before continuing in background
-    {"PIPE_SKIP", "fullscreen"},    // vk_exec_draw.c: which draws are skipped while their pipeline builds
+    {"PIPE_SKIP", "strict"},        // vk_exec_draw.c: which draws are skipped while their pipeline builds
     {"PIPE_WAIT", "default"},       // vk_pipeline.c: pipelines build on worker threads (draw: on the drawing thread)
     {"SPLIT_DRAWS", "64"},          // vk_exec.c: the replay's command buffer is submitted in parts of this many draws...
     {"SPLIT_US", "1000"},           // ...and at least this many microseconds of recording, so the GPU starts early

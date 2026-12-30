@@ -278,7 +278,7 @@ This catalog tracks every *Mario Tennis Fever*-specific technical obstacle using
 - **Log Findings (`mtf-recompiled-report-165711-mtf-recompiled.log`):**
   - Character select / menu transitions hit `510.5 ms` worst frame (`403` GPL fast links, `fragment output libraries` max `150.47 ms`), before `v1.0.2` write-watch coalescing (`2c6a531`) existed.
   - Late in the 4P session, 4 consecutive `HANG WATCHDOG (4s no progress)` events fired (`cur_fence=500468`, `521469`, `530641`, `532773`), plus `[RED] nvn: sampler pool ... of 4096 ids does not fit after 4096`.
-- **Status / Next Step:** Open for investigation (check if `v1.0.2` resolves the character-select hitch and investigate the 4P `HANG WATCHDOG` / sampler pool overlap).
+- **Status / Fix (`v1.0.4`):** Sampler pool ID limit raised `4096 -> 65536` with pool slot/range recycling (`runtime/nvn_api_obj.c`, `runtime/vk_texture.c`), and `HANG WATCHDOG` with `gpu_timeline == issued` relabeled to `CPU/LOAD STALL` (`runtime/vk_sync.c`).
 
 ## 38. RecompLauncher `v1.0.2` `"This game's setup changed since you built it"` Loop (`prepare.done`)
 - **Symptom:** Players on `v1.0.2` (`176173`, `176205`) completed `MTF-Recomp-Setup.exe --prepare` cleanly (`prepare finished: ok`), yet clicking Play in RecompLauncher repeatedly prompted *"This game's setup changed since you built it. Pick your copy and it's built again."*
@@ -306,3 +306,26 @@ This catalog tracks every *Mario Tennis Fever*-specific technical obstacle using
 - **Root Cause:** Join and sync packets copied the host's self-entry into the guest's routing table. Its loopback address only worked when both instances ran on one PC.
 - **Fix:** On the guest, accept join and sync from the selected host endpoint and use that source address for the host's peer entry.
 - **Verification:** The updated Windows runtime passed `--selftest`, and the players confirmed joining over Radmin VPN from two PCs.
+
+## 43. Mixed `16 B` / `64 B` Prebuilt Shader SSBO Alignment Across Updates
+- **Symptom:** Upgrading from `v1.0.2` (shaders translated with `16 B` SSBO alignment) to `v1.0.3` (`64 B` runtime default for Intel Arc B580) shifted storage buffer reads on GPUs with `minStorageBufferOffsetAlignment <= 16` unless shaders were re-translated.
+- **Root Cause:** `vk_exec_draw.c` rounded every SSBO address down to `vk_caps.sbuf_align` (`64`) regardless of the rounding mask compiled into each prebuilt `.spv`.
+- **Fix:** `gfx_shader.c` (`reflect_spirv`) now detects each shader's actual `sbuf_align` from its SPIR-V `baseAddr & -align` sequence, and `vk_exec_draw.c` (`ssbo_info`) binds at that per-shader alignment (clamped up to `minStorageBufferOffsetAlignment`).
+
+## 44. Oversized Shadow Viewports & 1440p60 VP9 Stutter (#52)
+- **Symptom:** Large shadow cascade viewports exceeded `maxViewportDimensions` (clipping/shifting shadows) and 1440p60 VP9 cutscenes could fall behind on 4-thread decoding.
+- **Root Cause:** Clamping shadow viewports without remapping clip-space coordinates distorted projection; `vpx_open()` capped VP9 decoding at 4 threads without `VP9D_SET_ROW_MT`.
+- **Fix:** Added shadow viewport clip-space remap (`MTF_SHADOW_VIEWPORT`) + offscreen near-cascade anchoring (`MTF_SHADOW_VIEWPORT_ANCHOR`) in `vk_pipeline.c` / `vk_exec_draw.c`, and enabled `VP9D_SET_ROW_MT` + up to 8 `libvpx` threads (`MTF_VP9_THREADS`) in `ov_codec.c`.
+
+## 45. Missing `libc++.dll` / `libunwind.dll` on Clean or Updated Installs (#53, #54)
+- **Symptom:** Launching `mtf-recomp.exe` failed with missing `libc++.dll` or `libunwind.dll` on some Windows setups after install or update.
+- **Root Cause:** `installer/steps.py` only checked `llvm/x86_64-w64-mingw32/bin`, and root-level `mtf-recomp.exe` preserved across RecompLauncher updates lacked co-located C++ runtime DLLs.
+- **Fix:** Co-located `libc++.dll`, `libunwind.dll`, and `libwinpthread-1.dll` in `deps/bin/` and zip roots in `tools/make_release.py`, added `llvm/bin` fallback, and required `SDL3.dll`/`libc++.dll`/`libunwind.dll` in `Build.current()` (`installer/steps.py`).
+
+## 46. Long-Session Pool Exhaustion, 4 GB Discrete VRAM Pressure & Linux Steam Fossilize Exit Crash
+- **Symptom:** (a) Long sessions / repeated VP9 movie opens exhausted the 32-pool table or 4,096 sampler ID cap; (b) 4 GB discrete GPUs hit VRAM pressure before released textures evicted; (c) AMD Windows proprietary drivers hung more often on depth-only draws with unused colour-only fragment shaders; (d) exiting on Linux under Steam's Fossilize layer could crash during `vkGetPipelineCacheData`.
+- **Fix (`v1.0.4`):**
+  - Recycled finalized sampler/texture pool slots and `[base, n)` ID ranges and raised global sampler IDs to `65536` (`runtime/nvn_api_obj.c`, `runtime/vk_texture.c`).
+  - Added `discrete-low` preset tier, `70%` headroom cap, and `80%` / `128 MiB` texture pressure sweep defaults for `<= 4096 MiB` discrete GPUs (`runtime/vk_device.c`, `runtime/vk_headroom.c`, `runtime/vk_texture.c`).
+  - Ported AMD Windows depth-only fragment shader omission (`MTF_VK_DEPTH_NO_FS`, `LASRecomp` `8f8e5377`/`f006ae3e`, MIT) in `runtime/vk_pipeline.c`.
+  - Ported Linux Steam Fossilize exit-crash fix (`SavageWindRecomp` `007696b1`, MIT) via `rt_exit_saves()` in `runtime/main.c` and post-device `atexit(vk_pipeline_exit_save)` in `runtime/vk_pipeline.c`.

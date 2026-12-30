@@ -3,11 +3,13 @@
 // Fallbacks (each also forced on any GPU by an environment switch, to test it where the GPU does not need it):
 //   - no shaderFloat64 (MTF_VK_NO_FLOAT64=1 clears the feature before vkCreateDevice): the translator lowers FP64 to
 //     FP32 ("softfloat64"), so no shader declares Float64.
-//   - storage buffers: the prebuilt NVN2 shaders compute storage offsets from the guest address rounded down to 64
-//     (PREBUILT_SBUF_ALIGN; the translator's unaligned storage path, translate.py sbuf_align), and vk_exec_draw.c ssbo_info
-//     binds the rounded-down address, so shader writes reach guest memory instead of a copy. That holds on every GPU
-//     whose minStorageBufferOffsetAlignment is 64 or less (NVIDIA 16, AMD 4, Intel Arc B580 64); MTF_VK_SSBO_ALIGN=<power
-//     of two> raises the alignment (a test: above 64 the shaders read shifted, logged in red).
+//   - storage buffers: the prebuilt NVN2 shaders compute storage offsets from the guest address rounded down to the
+//     alignment they were translated with (PREBUILT_SBUF_ALIGN = 64 for v1.0.3+, 16 for existing v1.0.2 installs;
+//     translate.py sbuf_align). gfx_shader.c detects each shader's actual sbuf_align from its SPIR-V, and vk_exec_draw.c
+//     ssbo_info binds at that rounded-down address (clamped up to minStorageBufferOffsetAlignment), so shader writes
+//     reach guest memory instead of a copy on both existing v1.0.2 installs (AMD 4, NVIDIA 16) and fresh v1.0.3+
+//     installs including Intel Arc B580 (64). MTF_VK_SSBO_ALIGN=<power of two> raises the alignment (a test: above the
+//     shader's alignment it reads shifted, logged in red).
 //   - no graphics pipeline library with fast linking (MTF_GPL=0 forces it): vk_caps.gpl = 0, the extension stays disabled, and pipelines are built whole.
 //   - no 32-lane pin (no subgroupSizeControl, 32 outside min..max, or MTF_VK_SUBGROUP_PIN=0): stages run at the
 //     device's subgroupSize (SPIR-V 1.3 without a required size).

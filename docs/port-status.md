@@ -1,8 +1,8 @@
 ﻿# MTF Recomp — Port Status
 
-**Last updated:** 2026-12-28  
+**Last updated:** 2026-12-30  
 **Target game:** *Mario Tennis Fever* (Switch 2 / `Ounce`, Title ID `0400D4201C6EA000`, Update `1.1.1` / `v327680`)  
-**Current phase:** `v1.0.3` — RecompLauncher/Linux compliance, Intel Arc B580 SSBO alignment (`64 B`), 13 shader vertex-input fixes, `code 71` `vk_texture.c` readability guards, and iGPU VRAM headroom (`70%`). See [status-details.md](status-details.md) for the full percentage breakdown.
+**Current phase:** `v1.0.4` — Per-shader SSBO alignment auto-detection (`16 B`/`64 B`), #52 VP9 multi-threading + shadow viewport clip-space remap, #53/#54 MinGW C++ DLL packaging, sampler/texture pool recycling + 65,536 sampler IDs, 4 GB VRAM discrete GPU tier, AMD Windows depth-only FS omission, write-watch 2 MiB region skip + Windows process tuning, and Linux Steam Fossilize exit fix. See [status-details.md](status-details.md) for the full percentage breakdown.
 
 ## Module Status
 

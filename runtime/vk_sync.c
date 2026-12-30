@@ -301,8 +301,9 @@ static void watchdog_main(void *arg) {
                 plat_mutex_unlock(&st_lock);
                 uint64_t gpu = 0;
                 vkGetSemaphoreCounterValue(c->device, c->timeline, &gpu);
-                rt_log("vk: HANG WATCHDOG (4s no progress): cur_fence=%llu issued=%llu done=%llu gpu_timeline=%llu draw_crumbs=%u",
-                       (unsigned long long)cf, (unsigned long long)is, (unsigned long long)dn,
+                const char *label = (gpu == is) ? "CPU/LOAD STALL" : "HANG WATCHDOG";
+                rt_log("vk: %s (4s no progress): cur_fence=%llu issued=%llu done=%llu gpu_timeline=%llu draw_crumbs=%u",
+                       label, (unsigned long long)cf, (unsigned long long)is, (unsigned long long)dn,
                        (unsigned long long)gpu, dc);
                 if (gpu < is) vk_draw_crumbs_report_fence(gpu + 1);
                 vk_draw_crumbs_report();

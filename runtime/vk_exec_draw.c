@@ -133,6 +133,9 @@ typedef struct DrawCtx {
         VkPipeState st;
         int st_valid;
         int dyn_valid;
+        int vp_probe_valid;
+        uint32_t vp_probe_pass;
+        float vp_probe[20];
         uint32_t vmask;
         uint32_t vres;
         VkBuffer vb[17];
@@ -1167,8 +1170,27 @@ static VkDescriptorBufferInfo ssbo_info(VkExec *ex, int st, const GfxShaderRes *
     if (slot >= 0 && slot < 16) b = ubo ? &ex->ubo[st][slot] : &ex->ssbo[st][slot];
     else if (ubo_ptr_res(r)) up.addr = ubo_ptr(ex, st, r), b = &up;   // size 0: up to the end of the backing
     if (b) {
-        // vk_caps.c: shaders translated for sbuf_align address the buffer from its address rounded down to it.
-        uint64_t lead = vk_caps.sbuf_align ? b->addr & (vk_caps.sbuf_align - 1) : 0;
+        // vk_caps.c / gfx_shader.c: shaders translated for sbuf_align address the buffer from its address rounded down
+        // to it. Honor the shader's own detected sbuf_align so v1.0.2 shaders (16) and v1.0.3+ shaders (64) both bind
+        // where the shader looks, while never going below the device's minStorageBufferOffsetAlignment.
+        uint32_t sbuf_align = r->sbuf_align ? r->sbuf_align : vk_caps.sbuf_align;
+        if (sbuf_align != vk_caps.sbuf_align) {
+            static volatile int32_t logged_compat;
+            if (!__atomic_exchange_n(&logged_compat, 1, __ATOMIC_RELAXED))
+                rt_log("vk_exec: prebuilt shaders use %u-byte storage buffer alignment (runtime default %u): "
+                       "binding storage buffers at %u-byte boundaries",
+                       sbuf_align, vk_caps.sbuf_align, sbuf_align < align ? (uint32_t)align : sbuf_align);
+        }
+        if (sbuf_align < align) {
+            static volatile int32_t logged_short;
+            if (!__atomic_exchange_n(&logged_short, 1, __ATOMIC_RELAXED))
+                rt_log("[RED] vk_exec: prebuilt shader uses %u-byte storage buffer alignment, below this GPU's "
+                       "minStorageBufferOffsetAlignment %llu: storage buffers off a %llu-byte boundary read shifted "
+                       "(re-run setup to re-translate shaders for 64-byte alignment)",
+                       sbuf_align, (unsigned long long)align, (unsigned long long)align);
+            sbuf_align = (uint32_t)align;
+        }
+        uint64_t lead = sbuf_align ? b->addr & (sbuf_align - 1) : 0;
         if (bind_range(ex, b->addr - lead, b->size ? b->size + lead : 0, align, max, ubo ? VK_MUSE_UBO : VK_MUSE_SSBO,
                        written, &bi)) {
             if (written && bi.buffer != VK_NULL_HANDLE) note_written(ex, b->addr - lead, bi.range);
@@ -2100,13 +2122,39 @@ static void bind_pipeline(VkExec *ex, VkPipelineBindPoint bp, VkPipeline p) {
     if (!k) B.st_valid = 0;
 }
 
+#include "viewport_probe.h"
+
 static VkViewport viewport_at(VkExec *ex, uint32_t i) {
     float x = 0, y = 0, w = (float)ex->pass_w, h = (float)ex->pass_h;
     if (ex->has_vp) {
         float k = ex->pass_scale > 1 ? (float)ex->pass_scale : 1.0f;
         x = ex->vp[i][0] * k, y = ex->vp[i][1] * k, w = ex->vp[i][2] * k, h = ex->vp[i][3] * k;
     }
-    const float lim = (float)vk_ctx()->props.limits.maxViewportDimensions[0];
+    const VkPhysicalDeviceLimits *limits = &vk_ctx()->props.limits;
+    const float lim = (float)limits->maxViewportDimensions[0];
+    const float hlim = (float)limits->maxViewportDimensions[1];
+    // After clamping the leading edge, a large negative-origin near shadow viewport can fall above the entire
+    // attachment. Keep the guest lower edge in bounds; the shader remap preserves the original pixel-space projection.
+    static int anchor = -1;
+    if (anchor < 0) {
+        const char *e = cfg_get("MTF_SHADOW_VIEWPORT_ANCHOR");
+        anchor = !e || !*e || cfg_bool("MTF_SHADOW_VIEWPORT_ANCHOR");
+    }
+    if (anchor && mtf_viewport_probe_enabled == 2 && i == 0 &&
+        ex->pass_layers > 1 && ex->pass_ncolor == 0 && ex->has_vp &&
+        lim > 0 && hlim == lim && h > hlim && y + hlim <= 0.0f &&
+        y + h > 0.0f) {
+        const float guest_bottom = y + h;
+        const float host_bottom = guest_bottom < (float)ex->pass_h ? guest_bottom : (float)ex->pass_h;
+        if (host_bottom > 0.0f &&
+            host_bottom - hlim >= limits->viewportBoundsRange[0] &&
+            host_bottom <= limits->viewportBoundsRange[1]) {
+            y = host_bottom - hlim;
+            h = hlim;
+            static int logged;
+            if (!logged++) rt_log("shadow-viewport: offscreen near cascade anchored (guest bottom %g, host bottom %g)", guest_bottom, host_bottom);
+        }
+    }
     if (lim > 0) {
         if (w > lim) w = lim;
         if (h > lim) h = lim;
@@ -2135,6 +2183,41 @@ static uint32_t pass_viewports(const VkExec *ex) {
     if (most > 16) most = 16;
     if (n > most) n = most;
     return (c->has_viewport_array2 || c->use_multi_viewport_shadows) && n > 1 ? n : 1;
+}
+
+static int viewport_probe_transform(VkExec *ex, uint32_t i, float f[4]) {
+    const float k = ex->pass_scale > 1 ? (float)ex->pass_scale : 1.0f;
+    const float x = ex->vp[i][0] * k, y = ex->vp[i][1] * k;
+    const float w = ex->vp[i][2] * k, h = ex->vp[i][3] * k;
+    const float limit = (float)vk_ctx()->props.limits.maxViewportDimensions[0];
+    if (!(limit > 0 && (w > limit || h > limit) && w > 0 && h > 0)) return 0;
+    const VkViewport v = i ? viewport_at(ex, i) : draw_viewport(ex);
+    const float top = v.y + v.height;
+    f[0] = w / v.width;
+    f[1] = -h / v.height;
+    f[2] = 2 * (x - v.x) / v.width + f[0] - 1;
+    f[3] = 1 - f[1] + 2 * (y - top) / v.height;
+    return 1;
+}
+
+static void record_viewport_probe(VkExec *ex, VkPipelineLayout layout, int geometry) {
+    if (!mtf_viewport_probe_enabled) return;
+    float f[20] = {1,1,0,0, 1,1,0,0, 1,1,0,0, 1,1,0,0, 1,1,0,0};
+    const VkPushConstantRange *range = mtf_viewport_range();
+    if (ex->has_vp && ex->pass_layers > 1) {
+        if (!geometry) viewport_probe_transform(ex, 0, f);
+        else if (mtf_viewport_probe_enabled == 2) {
+            uint32_t n = pass_viewports(ex);
+            for (uint32_t i = 0; i < 4 && i < n; i++) viewport_probe_transform(ex, i, f + 4 * (i + 1));
+        }
+    }
+    if (!B.vp_probe_valid || B.vp_probe_pass != ex->pass_serial || memcmp(B.vp_probe, f, range->size)) {
+        vkCmdPushConstants(ex->cb, layout, range->stageFlags, 0, range->size, f);
+        memcpy(B.vp_probe, f, range->size);
+        B.vp_probe_pass = ex->pass_serial;
+        B.vp_probe_valid = 1;
+        ex->recorded++;
+    }
 }
 
 static void record_fixed(VkExec *ex) {
@@ -2560,7 +2643,7 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     // is built.
     static int shadow_wait = -1, oneshot_budget_ms = -1;
     if (shadow_wait < 0) shadow_wait = rt_knob("SHADOW_WAIT", "1");
-    if (oneshot_budget_ms < 0) oneshot_budget_ms = rt_knob("ONESHOT_BUDGET_MS", "16");
+    if (oneshot_budget_ms < 0) oneshot_budget_ms = rt_knob("ONESHOT_BUDGET_MS", "250");
     int depth_only = ex->pass_ncolor == 0 && ex->depth.image != 0;
     uint64_t *wait_frame_p = &dc_cur()->wait_frame, *wait_left_p = &dc_cur()->wait_left_ns;
     uint64_t *oneshot_frame_p = &dc_cur()->oneshot_frame, *oneshot_left_p = &dc_cur()->oneshot_left_ns;
@@ -2689,6 +2772,7 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
         vk_mvprev_draw(ex);
     }
     record_fixed(ex);
+    record_viewport_probe(ex, info->layout, s.gs != NULL);
     repeat_stats(ex, info);
     bind_resources(ex, info);
     if (fbl & ex->fb_dirty) feedback_barrier(ex);
@@ -3011,6 +3095,11 @@ static void mo_emit(VkCommandBuffer cb) {
             vb = q->vb, MO.e_vb++;
         }
         if (!p || q->ib != p->ib || q->ib_off != p->ib_off || q->it != p->it) vkCmdBindIndexBuffer(cb, q->ib, q->ib_off, q->it);
+        if (mtf_viewport_probe_enabled) {
+            const float identity[20] = {1,1,0,0, 1,1,0,0, 1,1,0,0, 1,1,0,0, 1,1,0,0};
+            const VkPushConstantRange *range = mtf_viewport_range();
+            vkCmdPushConstants(cb, info->layout, range->stageFlags, 0, range->size, identity);
+        }
         vkCmdDrawIndexed(cb, q->count, q->instances, 0, q->base_vertex, q->base_instance);
         MO.e_draws++;
     }

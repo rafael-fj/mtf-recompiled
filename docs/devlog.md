@@ -356,3 +356,19 @@
 - Adapted PR #30 (`runtime/ldn.h`, `runtime/ldn.c`, `runtime/ov_net.c`) onto `main`:
   - Fixed `nn::ldn::SetProtocol` and `AttachStateChangeEvent` return values/event-address preservation, `LDN_RES_INVALID_STATE` (`0x40CB`), `nn::ldn::Scan` capacity argument (`x2`), and `LdnSpecificNetworkInfo` / `GetSecurityParameter` ABI layout (bumped control packet magic to `'LDN2'`).
   - Preserved pre-creation `advertise_data`, ensured host rebinds to `base_ctrl_port()` after scanning, mapped `nn::socket::GetLastError` to Linux/Horizon errno values (`11`/`98`/`100`/`104`/`107`), honored `MSG_DONTWAIT` (`0x80`) and logical non-blocking state in `ldn_sock_recvfrom`, and routed guest traffic to the actual host packet source IP/port for LAN/VPN play.
+
+### 2026-12-30 — `v1.0.4` Release Hardening (Per-Shader SSBO Align, #52/#53/#54, Pool Recycle, 4 GB VRAM Tier & MIT Ports)
+- **Per-Shader SSBO Alignment & #52 VP9/Shadow Fixes:**
+  - `runtime/gfx.h`, `runtime/gfx_shader.c`, `runtime/vk_exec_draw.c`: Detected each prebuilt shader's compiled `sbuf_align` (`16` vs `64`) directly from SPIR-V (`baseAddr & -align`) so existing `v1.0.2` installs and fresh `v1.0.3+` installs (including Intel Arc B580) both bind storage buffers cleanly without breaking compatibility.
+  - `runtime/ov_codec.c`: Enabled `VP9D_SET_ROW_MT` and up to 8 `libvpx` decoder threads (`MTF_VP9_THREADS`, `MTF_VP9_ROW_MT`) for smoother 1440p60 VP9 cutscenes (`#52`).
+  - `runtime/vk_pipeline.c`, `runtime/vk_exec_draw.c`, `runtime/viewport_probe.h`, `runtime/viewport_probe_spirv.inc`: Added shadow cascade clip-space viewport remap (`MTF_SHADOW_VIEWPORT`) and offscreen near-cascade anchoring (`MTF_SHADOW_VIEWPORT_ANCHOR`) for oversized shadow viewports (`#52`).
+- **Windows Runtime DLL Packaging (`#53`, `#54`):**
+  - `installer/steps.py`, `tools/make_release.py`: Co-located `libc++.dll`, `libunwind.dll`, and `libwinpthread-1.dll` alongside `mtf-recomp.exe` in both full and updater zips and verified them in `Build.current()`.
+- **Pool Recycling, 4 GB VRAM Tier & Watchdog Label:**
+  - `runtime/nvn_api_obj.c`, `runtime/vk_texture.c`: Implemented slot + `[base, n)` range recycling in `nvnTexturePoolFinalize` / `nvnSamplerPoolFinalize` and raised the global sampler ID limit `4096 -> 65536` (`1 << 16`).
+  - `runtime/vk_device.c`, `runtime/vk_headroom.c`, `runtime/vk_texture.c`: Added `discrete-low` preset tier (`SHADOW_SCALE=1`, `SMAA=low`, `ANISO=4`), `70%` headroom cap, and `80%` / `128 MiB` texture pressure sweep defaults for `<= 4096 MiB` discrete GPUs.
+  - `runtime/vk_sync.c`: Relabeled `HANG WATCHDOG` with `gpu_timeline == issued` as `CPU/LOAD STALL`.
+- **Upstream MIT Ports:**
+  - `valentderah/totk-pc-recomp` (`b990fb7d`, MIT): Added clean 2 MiB region skip (`pages_changed`) in `runtime/vk_memory.c` and Windows `ABOVE_NORMAL_PRIORITY_CLASS` + soft working-set floor (`plat_process_tune` / `MTF_PROC_TUNE`) in `runtime/platform/win32.c` & `runtime/main.c`.
+  - `peiikai/LASRecomp` (`8f8e5377`, `f006ae3e`, MIT): Omitted colour-only fragment shaders in depth-only draws (`MTF_VK_DEPTH_NO_FS`, default on AMD Windows proprietary driver, off on RADV) in `runtime/vk_pipeline.c`.
+  - `Revivedx/SavageWindRecomp` (`007696b1`, MIT): Saved Vulkan pipeline cache before `exit()` (`rt_exit_saves()` in `runtime/main.c`) and registered a post-device Linux `atexit(vk_pipeline_exit_save)` in `runtime/vk_pipeline.c` so exiting under Steam's Fossilize layer does not crash.

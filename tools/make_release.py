@@ -140,6 +140,17 @@ def make_windows_zip(version: str, out_dir: Path, setup_path: Path, bundle_dir: 
             for p in sorted(bundle_dir.rglob("*")):
                 if p.is_file():
                     zf.write(p, top / p.relative_to(bundle_dir))
+            # Ensure MinGW C++ runtime DLLs are also available in the zip root (next to any
+            # root-level mtf-recomp.exe preserved across RecompLauncher updates) and in deps/bin/.
+            for name in ("libc++.dll", "libunwind.dll", "libwinpthread-1.dll"):
+                for cand in (
+                    bundle_dir / "deps" / "bin" / name,
+                    bundle_dir / "llvm" / "x86_64-w64-mingw32" / "bin" / name,
+                    bundle_dir / "llvm" / "bin" / name,
+                ):
+                    if cand.is_file():
+                        zf.write(cand, top / name)
+                        break
     return win_zip
 
 
@@ -161,12 +172,22 @@ def make_runtime_zip(version: str, out_dir: Path, bundle_dir: Path | None = None
         zf.write(rt_exe, top / "mtf-recomp.exe")
         if upd_exe.is_file():
             zf.write(upd_exe, top / "mtf-updater.exe")
+        seen_dlls: set[str] = set()
         for dll in sorted((bundle_dir / "deps" / "bin").glob("*.dll")):
             zf.write(dll, top / dll.name)
+            seen_dlls.add(dll.name.lower())
         for name in ("libc++.dll", "libunwind.dll", "libwinpthread-1.dll"):
-            p = bundle_dir / "llvm" / "x86_64-w64-mingw32" / "bin" / name
-            if p.is_file():
-                zf.write(p, top / name)
+            if name.lower() in seen_dlls:
+                continue
+            for sub in (("x86_64-w64-mingw32", "bin"), ("bin",)):
+                p = bundle_dir / "llvm" / Path(*sub) / name
+                if p.is_file():
+                    zf.write(p, top / name)
+                    seen_dlls.add(name.lower())
+                    break
+        missing = [n for n in ("libc++.dll", "libunwind.dll") if n not in seen_dlls]
+        if missing:
+            raise RuntimeError(f"make_runtime_zip: missing required MinGW runtime DLLs: {', '.join(missing)}")
         for rel in ("LICENSE", "THIRD_PARTY_NOTICES.md", "VERSION"):
             src = ROOT / rel
             if src.is_file():
@@ -328,6 +349,17 @@ def build_runtime_lib(llvm_dir: Path, deps_dir: Path, out_lib_dir: Path) -> None
         "-lpdh", "-lrstrtmgr", "-lws2_32", "-lwinhttp", "-o", str(rt_exe),
     ])
     print(f"Built split runtime {rt_exe} ({rt_exe.stat().st_size / (1024 * 1024):.2f} MiB)")
+    # Co-locate llvm-mingw C++ runtime DLLs next to deps/bin/mtf-recomp.exe so deps/bin/ is self-contained
+    # and installer's deps/bin/*.dll copy always includes them.
+    for name in ("libc++.dll", "libunwind.dll", "libwinpthread-1.dll"):
+        for sub in (("x86_64-w64-mingw32", "bin"), ("bin",)):
+            src_dll = llvm_dir / Path(*sub) / name
+            if src_dll.is_file():
+                shutil.copy2(src_dll, rt_exe.parent / name)
+                break
+        else:
+            if name in ("libc++.dll", "libunwind.dll"):
+                raise RuntimeError(f"build_runtime_lib: {name} not found under {llvm_dir}")
     shutil.rmtree(obj_root, ignore_errors=True)
 
     updater_bin = out_lib_dir.parent / "bin" / "mtf-updater.exe"

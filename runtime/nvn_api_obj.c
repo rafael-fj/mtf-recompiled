@@ -27,54 +27,139 @@
 // chroma texture). Each pool gets a range of the back end's one id space, in initialisation order, the first at 0:
 // registrations add the pool's base, and the replay adds the base of the pool the command buffer selected to every
 // handle it binds (vk_exec_draw.c).
-// A pool set up again at the same address keeps its base when it is no larger.
+// A pool set up again at the same address keeps its base when it is no larger; finalizing a pool returns its slot and
+// [base, n) id range to the free list so long sessions and repeated movie opens do not exhaust the 32-pool table or
+// overflow the id space.
 #define POOLS 32
-typedef struct { const void *pool; int32_t base, n; } PoolBase;
-static PoolBase tpools[POOLS], spools[POOLS];
-static int ntpools, nspools;
-static int32_t tnext, snext;
+typedef struct { const void *pool; int32_t base, n; int shared; } PoolBase;
+typedef struct { int32_t base, n; } PoolRange;
+typedef struct {
+    PoolBase slots[POOLS];
+    PoolRange free_ranges[POOLS * 2];
+    int nfree;
+    int32_t next;
+} PoolTable;
+static PoolTable tpools, spools;
 static PlatMutex pools_lock = PLAT_MUTEX_INIT;
 
-static void pool_add(PoolBase *t, int *n, int32_t *next, const void *pool, int32_t count, int32_t limit, const char *kind) {
-    plat_mutex_lock(&pools_lock);
-    int i = 0;
-    while (i < *n && t[i].pool != pool) i++;
-    if (i < *n && count <= t[i].n) {
-        plat_mutex_unlock(&pools_lock);
-        return;
+static void pool_free_range(PoolTable *pt, int32_t base, int32_t n) {
+    if (n <= 0) return;
+    int k = 0;
+    while (k < pt->nfree && pt->free_ranges[k].base < base) k++;
+    int merged_prev = k > 0 && pt->free_ranges[k - 1].base + pt->free_ranges[k - 1].n == base;
+    int merged_next = k < pt->nfree && base + n == pt->free_ranges[k].base;
+    if (merged_prev && merged_next) {
+        pt->free_ranges[k - 1].n += n + pt->free_ranges[k].n;
+        memmove(&pt->free_ranges[k], &pt->free_ranges[k + 1], sizeof pt->free_ranges[0] * (size_t)(pt->nfree - k - 1));
+        pt->nfree--;
+    } else if (merged_prev) {
+        pt->free_ranges[k - 1].n += n;
+    } else if (merged_next) {
+        pt->free_ranges[k].base = base;
+        pt->free_ranges[k].n += n;
+    } else if (pt->nfree < POOLS * 2) {
+        memmove(&pt->free_ranges[k + 1], &pt->free_ranges[k], sizeof pt->free_ranges[0] * (size_t)(pt->nfree - k));
+        pt->free_ranges[k] = (PoolRange){base, n};
+        pt->nfree++;
     }
-    if (i == *n) {
-        if (*n == POOLS) rt_fatal("nvn: more than %d %s pools", POOLS, kind);
-        (*n)++;
+    while (pt->nfree > 0 && pt->free_ranges[pt->nfree - 1].base + pt->free_ranges[pt->nfree - 1].n == pt->next) {
+        pt->next = pt->free_ranges[pt->nfree - 1].base;
+        pt->nfree--;
     }
-    if (*next + count > limit) {   // no room left in the id space: share it from 0 (the old single-space behaviour)
-        rt_log("[RED] nvn: %s pool %p of %d ids does not fit after %d: it shares ids with the first pool", kind, pool,
-               count, *next);
-        t[i] = (PoolBase){pool, 0, count};
-    } else {
-        t[i] = (PoolBase){pool, *next, count};
-        *next += count;
-    }
-    rt_log("nvn: %s pool %p: %d ids at %d", kind, pool, count, t[i].base);
-    plat_mutex_unlock(&pools_lock);
 }
-static int32_t pool_base(const PoolBase *t, int n, const void *pool) {
-    if (!pool) return 0;
-    for (int i = 0; i < n; i++)
-        if (t[i].pool == pool) return t[i].base;
+
+static int pool_alloc_range(PoolTable *pt, int32_t count, int32_t limit, int32_t *out_base) {
+    int best = -1;
+    for (int i = 0; i < pt->nfree; i++)
+        if (pt->free_ranges[i].n >= count && (best < 0 || pt->free_ranges[i].n < pt->free_ranges[best].n))
+            best = i;
+    if (best >= 0) {
+        *out_base = pt->free_ranges[best].base;
+        if (pt->free_ranges[best].n == count) {
+            memmove(&pt->free_ranges[best], &pt->free_ranges[best + 1],
+                    sizeof pt->free_ranges[0] * (size_t)(pt->nfree - best - 1));
+            pt->nfree--;
+        } else {
+            pt->free_ranges[best].base += count;
+            pt->free_ranges[best].n -= count;
+        }
+        return 1;
+    }
+    if (count <= limit - pt->next) {
+        *out_base = pt->next;
+        pt->next += count;
+        return 1;
+    }
     return 0;
 }
-int32_t nvn_tex_pool_base(const void *pool) { return pool_base(tpools, ntpools, pool); }
-int32_t nvn_samp_pool_base(const void *pool) { return pool_base(spools, nspools, pool); }
+
+static void pool_add(PoolTable *pt, const void *pool, int32_t count, int32_t limit, const char *kind) {
+    plat_mutex_lock(&pools_lock);
+    int i = -1, empty = -1;
+    for (int j = 0; j < POOLS; j++) {
+        if (pt->slots[j].pool == pool) { i = j; break; }
+        if (!pt->slots[j].pool && empty < 0) empty = j;
+    }
+    if (i >= 0) {
+        if (count <= pt->slots[i].n && !pt->slots[i].shared) {
+            plat_mutex_unlock(&pools_lock);
+            return;
+        }
+        if (!pt->slots[i].shared) pool_free_range(pt, pt->slots[i].base, pt->slots[i].n);
+    } else {
+        if (empty < 0) {
+            plat_mutex_unlock(&pools_lock);
+            rt_fatal("nvn: more than %d %s pools", POOLS, kind);
+        }
+        i = empty;
+    }
+    int32_t base = 0;
+    if (!pool_alloc_range(pt, count, limit, &base)) {   // no room left in the id space: share it from 0 (the old single-space behaviour)
+        rt_log("[RED] nvn: %s pool %p of %d ids does not fit after %d: it shares ids with the first pool", kind, pool,
+               count, pt->next);
+        pt->slots[i] = (PoolBase){pool, 0, count, 1};
+    } else {
+        pt->slots[i] = (PoolBase){pool, base, count, 0};
+    }
+    rt_log("nvn: %s pool %p: %d ids at %d", kind, pool, count, pt->slots[i].base);
+    plat_mutex_unlock(&pools_lock);
+}
+
+static void pool_del(PoolTable *pt, const void *pool, const char *kind) {
+    if (!pool) return;
+    plat_mutex_lock(&pools_lock);
+    for (int i = 0; i < POOLS; i++) {
+        if (pt->slots[i].pool == pool) {
+            int32_t base = pt->slots[i].base, n = pt->slots[i].n;
+            if (!pt->slots[i].shared) pool_free_range(pt, base, n);
+            pt->slots[i] = (PoolBase){0};
+            rt_log("nvn: %s pool %p finalized (freed %d ids at %d)", kind, pool, n, base);
+            break;
+        }
+    }
+    plat_mutex_unlock(&pools_lock);
+}
+
+static int32_t pool_base(const PoolTable *pt, const void *pool) {
+    if (!pool) return 0;
+    plat_mutex_lock_shared(&pools_lock);
+    int32_t base = 0;
+    for (int i = 0; i < POOLS; i++)
+        if (pt->slots[i].pool == pool) { base = pt->slots[i].base; break; }
+    plat_mutex_unlock_shared(&pools_lock);
+    return base;
+}
+int32_t nvn_tex_pool_base(const void *pool) { return pool_base(&tpools, pool); }
+int32_t nvn_samp_pool_base(const void *pool) { return pool_base(&spools, pool); }
 
 // NVNboolean nvnTexturePoolInitialize(NVNtexturePool *tp, const NVNmemoryPool *p, ptrdiff_t offset, int n)
 NVN_API(nvnTexturePoolInitialize) {
     *(dpool_t *)arg_p(c, 0) = (dpool_t){arg_p(c, 1), (int64_t)arg_x(c, 2), (int32_t)arg_x(c, 3)};
-    pool_add(tpools, &ntpools, &tnext, arg_p(c, 0), (int32_t)arg_x(c, 3), 1 << 20, "texture");
+    pool_add(&tpools, arg_p(c, 0), (int32_t)arg_x(c, 3), 1 << 20, "texture");
     ret_x(c, 1);
 }
 // void nvnTexturePoolFinalize(NVNtexturePool *tp)
-NVN_API(nvnTexturePoolFinalize) { (void)c; }
+NVN_API(nvnTexturePoolFinalize) { pool_del(&tpools, arg_p(c, 0), "texture"); }
 // void nvnTexturePoolRegisterTexture(const NVNtexturePool *tp, int id, const NVNtexture *t, const NVNtextureView *v)
 NVN_API(nvnTexturePoolRegisterTexture) {
     gfx_backend()->texture_register(nvn_tex_pool_base(arg_p(c, 0)) + (int)arg_x(c, 1), arg_p(c, 2), arg_p(c, 3));
@@ -87,11 +172,11 @@ NVN_API(nvnTexturePoolRegisterImage) {
 // NVNboolean nvnSamplerPoolInitialize(NVNsamplerPool *sp, const NVNmemoryPool *p, ptrdiff_t offset, int n)
 NVN_API(nvnSamplerPoolInitialize) {
     *(dpool_t *)arg_p(c, 0) = (dpool_t){arg_p(c, 1), (int64_t)arg_x(c, 2), (int32_t)arg_x(c, 3)};
-    pool_add(spools, &nspools, &snext, arg_p(c, 0), (int32_t)arg_x(c, 3), 1 << 12, "sampler");
+    pool_add(&spools, arg_p(c, 0), (int32_t)arg_x(c, 3), 1 << 16, "sampler");
     ret_x(c, 1);
 }
 // void nvnSamplerPoolFinalize(NVNsamplerPool *sp)
-NVN_API(nvnSamplerPoolFinalize) { (void)c; }
+NVN_API(nvnSamplerPoolFinalize) { pool_del(&spools, arg_p(c, 0), "sampler"); }
 // void nvnSamplerPoolRegisterSampler(const NVNsamplerPool *sp, int id, const NVNsampler *s)
 NVN_API(nvnSamplerPoolRegisterSampler) {
     gfx_backend()->sampler_register(nvn_samp_pool_base(arg_p(c, 0)) + (int)arg_x(c, 1), &((const samp_t *)arg_p(c, 2))->p);

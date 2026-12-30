@@ -496,6 +496,14 @@ int main(int argc, char **argv) {
     if (cfg_bool("MTF_TIMER_1MS")) plat_timer_1ms();
     rt_log("power: %s", plat_power_full() ? "OS power throttling off (EcoQoS, timer resolution in the background)"
                                           : "OS power throttling: the opt-out was refused");
+    const char *pt_env = cfg_get("MTF_PROC_TUNE");
+    if (!pt_env || strcmp(pt_env, "0") != 0) {
+        char why[160];
+        int pt = plat_process_tune(why, sizeof why);
+        if (pt >= 0) rt_log("power: %s (MTF_PROC_TUNE=0 turns it off)", why);
+    } else {
+        rt_log("power: MTF_PROC_TUNE=0: process tuning off");
+    }
 #ifdef _WIN32
     const char *def_profile = beside_exe(rt_default_profile);
 #else
@@ -523,12 +531,12 @@ int main(int argc, char **argv) {
         }
     }
     log_open(!mode);
-    if (!mode) { rt_boot(); return 0; }
+    if (!mode) { rt_boot(); rt_exit_saves(); return 0; }
     if (!strcmp(mode, "--selftest")) return selftest();
     if (!strcmp(mode, "--probe-loader")) return probe_loader();
     if (!strcmp(mode, "--probe-crash-call")) return probe_crash(0);
     if (!strcmp(mode, "--probe-crash-null")) return probe_crash(1);
-    if (!strcmp(mode, "--boot")) { cfg.boot = 1; rt_boot(); return 0; }
-    if (!strcmp(mode, "--capture-nro")) { cfg.capture_nro = 1; cfg.boot = 1; rt_boot(); return 0; }
+    if (!strcmp(mode, "--boot")) { cfg.boot = 1; rt_boot(); rt_exit_saves(); return 0; }
+    if (!strcmp(mode, "--capture-nro")) { cfg.capture_nro = 1; cfg.boot = 1; rt_boot(); rt_exit_saves(); return 0; }
     return usage(argv[0]);
 }

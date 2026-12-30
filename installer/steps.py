@@ -562,11 +562,14 @@ def build(ctx, step, modules, out, portable):
         if IS_WIN:
             for dll in (lay.deps / 'bin').glob('*.dll'):
                 shutil.copy2(dll, out / dll.name)
-            rt_bin = lay.llvm / 'x86_64-w64-mingw32' / 'bin'
             for name in ('libc++.dll', 'libunwind.dll', 'libwinpthread-1.dll'):
-                src_dll = rt_bin / name
-                if src_dll.is_file():
-                    shutil.copy2(src_dll, out / name)
+                if (out / name).is_file():
+                    continue
+                for rt_bin in (lay.llvm / 'x86_64-w64-mingw32' / 'bin', lay.llvm / 'bin'):
+                    src_dll = rt_bin / name
+                    if src_dll.is_file():
+                        shutil.copy2(src_dll, out / name)
+                        break
         else:
             for so in (lay.deps / 'lib').glob('*.so*'):
                 shutil.copy2(so, out / so.name, follow_symlinks=True)
@@ -688,7 +691,11 @@ class Build(Step):
         return fingerprint('build-1', ctx.keys['lift'], ctx.keys['lift-nro'], ctx.layout.release, cpu_level())
 
     def current(self, ctx, record):
-        return (ctx.dest / EXE).is_file()
+        if not (ctx.dest / EXE).is_file():
+            return False
+        if IS_WIN:
+            return all((ctx.dest / d).is_file() for d in ('SDL3.dll', 'libc++.dll', 'libunwind.dll'))
+        return True
 
     def run(self, ctx):
         out = ctx.temp / 'bin'
@@ -812,6 +819,15 @@ class Finish(Step):
                            '# KEY = value; the MTF_KEY environment variable wins over a line here.\n'
                            + extra, encoding='utf-8')
         (ctx.dest / 'profile').mkdir(exist_ok=True)
+        pkeys = ctx.dest / 'pipeline-keys.bin'
+        seed = ctx.layout.root / 'profiles' / '0400D4201C6EA000' / 'pipeline-keys.zlib'
+        if not pkeys.exists() and seed.is_file():
+            try:
+                import zlib
+                pkeys.write_bytes(zlib.decompress(seed.read_bytes()))
+                ctx.reporter.log(f'finish: seeded {pkeys.name} from {seed.name}')
+            except Exception as e:
+                ctx.reporter.log(f'finish: could not seed {pkeys.name}: {e}')
         if ctx.options.keep_work or ctx.options.only:
             return
         ctx.reporter.progress('finish', 'cleanup', force=True)
